@@ -1,10 +1,10 @@
 {
-    "version":  "4.6.3",
+    "version":  "4.6.4",
     "url":  "https://github.com/coffin299/VRCast/releases/",
     "boothUrl":  "https://coffin299.booth.pm/items/8933317",
     "update":  {
-                   "zipUrl":  "https://github.com/coffin299/VRCast/releases/download/4.6.3/VRCast-4.6.3-win64.zip",
-                   "size":  275159626,
-                   "sha256":  "bb4fe882643c67d478a2aa4363de11843a8572264d3f4426b44b92b4382a76d2"
+                   "zipUrl":  "https://github.com/coffin299/VRCast/releases/download/v4.6.4/VRCast-4.6.4-win64.zip",
+                   "size":  275166235,
+                   "sha256":  "504378da99dfb7513ff5b357e7bbbe35b081d514de6e2fbdfaf9362c5434ed1a"
                }
 }
