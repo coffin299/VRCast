@@ -62,11 +62,8 @@ namespace VRCast.Converter.Editor
             Mesh copy = Object.Instantiate(source);
             copy.name = source.name;
 
-            // 同じ名前のメッシュが複数あっても衝突しないよう連番を付けて保存する
-            string path = $"{folder}/{AssetPrefix}{number}.asset";
-            AssetDatabase.CreateAsset(copy, path);
-
-            // 取り込み設定の Read/Write に当たる値を有効にする（AssetBundle の読み込み後も頂点を読めるように）
+            // 取り込み設定の Read/Write に当たる値を、保存前に有効にする
+            // （AssetBundle の読み込み後も頂点と BlendShape を読めるように）
             var serialized = new SerializedObject(copy);
             SerializedProperty readable = serialized.FindProperty("m_IsReadable");
             if (readable != null)
@@ -75,6 +72,9 @@ namespace VRCast.Converter.Editor
                 serialized.ApplyModifiedPropertiesWithoutUndo();
             }
 
+            // 同じ名前のメッシュが複数あっても衝突しないよう連番を付けて保存する
+            string path = $"{folder}/{AssetPrefix}{number}.asset";
+            AssetDatabase.CreateAsset(copy, path);
             return copy;
         }
     }

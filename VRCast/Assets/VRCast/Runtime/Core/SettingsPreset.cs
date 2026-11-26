@@ -140,8 +140,8 @@ namespace VRCast.Core
         public const string FormatName = "VRCastPreset";
         public const int CurrentFormatVersion = 1;
 
-        // 読み込むファイルの大きさの上限（バイト。設定だけなら数 KB）
-        public const long MaxFileBytes = 1024 * 1024;
+        // 読み込むファイルの大きさの上限（バイト。表情の割り当てなどを多く含むと数 MB になり得る）
+        public const long MaxFileBytes = 10L * 1024 * 1024;
 
         // 一番外側のキー
         private const string FormatKey = "format";
@@ -207,7 +207,8 @@ namespace VRCast.Core
                 nameof(AppSettings.trackingSmoothing),
                 nameof(AppSettings.trackingHands), nameof(AppSettings.trackingLegs), nameof(AppSettings.trackingLegsWalk),
                 nameof(AppSettings.trackingArmMatchAvatar),
-                nameof(AppSettings.trackingKeepHandsInFront), nameof(AppSettings.trackingTorso),
+                nameof(AppSettings.trackingKeepHandsInFront), nameof(AppSettings.trackingIdleWithoutFingertips),
+                nameof(AppSettings.trackingTorso),
                 nameof(AppSettings.trackingTorsoLockTwist), nameof(AppSettings.trackingLookAtCamera),
                 nameof(AppSettings.trackingVmcBody), nameof(AppSettings.trackingVmcGroundFeet),
                 nameof(AppSettings.trackingPlantFeet),

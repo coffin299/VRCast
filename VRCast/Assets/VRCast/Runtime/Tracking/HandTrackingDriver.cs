@@ -10,6 +10,8 @@ namespace VRCast.Tracking
     /// （手首が顔に近いほど顔を基準にし、本人の手が顔の前ならアバターの手も顔の前に来る。ArmIk）。OFF なら上腕・前腕の向きを合わせる。
     /// 手首・指は各ボーンを「子ボーンへの向き」がトラッキングの点の向きに一致するよう回す。
     /// 腕・手が映っていない間は待機ポーズへ戻し、全く使っていない間はボーンを触らない（待機ポーズの変更を妨げない）。
+    /// 設定 trackingIdleWithoutFingertips（既定 ON）のとき、指先が画面の端で切れている手は手が映っていないものとして
+    /// 指と手首の向きだけ待機ポーズへ戻す（腕の位置は肩・肘・手首が映っていれば続ける）。
     /// 上半身の傾き（FaceTrackingDriver）の後、揺れもの（PhysBoneSimulator）の前に実行する。
     /// </summary>
     [DefaultExecutionOrder(-90)]
@@ -151,6 +153,11 @@ namespace VRCast.Tracking
         /// 腕または手のトラッキング値を受信して適用中なら true。
         /// </summary>
         public bool IsTracking { get; private set; }
+
+        /// <summary>
+        /// 指先が画面の端で切れていて、その手を待機ポーズへ戻しているなら true。
+        /// </summary>
+        public bool FingertipsHidden { get; private set; }
 
         /// <summary>
         /// true の間は受信していないものとして扱い、腕・手を待機ポーズへ戻す（パーフェクトシンク化の編集中など）。
@@ -306,6 +313,7 @@ namespace VRCast.Tracking
             // 身体の鏡像（ミラー XOR 身体の左右入れ替え）。頭・顔は別設定のまま
             bool mirror = _settings.BodyMirror;
             float now = Time.unscaledTime;
+            FingertipsHidden = received && (TipsHidden(frame.Left) || TipsHidden(frame.Right));
             UpdateTargets(_left, mirror ? frame.Right : frame.Left, frame, received, fresh, now);
             UpdateTargets(_right, mirror ? frame.Left : frame.Right, frame, received, fresh, now);
             IsTracking = received && (HasWeight(_left) || HasWeight(_right));
@@ -400,8 +408,8 @@ namespace VRCast.Tracking
                 rig.ArmPath.Reset();
             }
 
-            // 手: 同様に 21 点をなめらかに寄せる
-            bool hasHand = received && data.HasHand;
+            // 手: 同様に 21 点をなめらかに寄せる（指先が切れていれば映っていないものとして待機ポーズへ）
+            bool hasHand = received && UseHand(data);
             if (hasHand)
             {
                 if (fresh || !rig.HandPath.HasValue)
@@ -426,6 +434,30 @@ namespace VRCast.Tracking
             rig.ArmWeight = Mathf.MoveTowards(rig.ArmWeight, hasArm ? 1f : 0f, fade);
             rig.HandWeight = Mathf.MoveTowards(rig.HandWeight, hasHand ? 1f : 0f, fade);
             rig.FaceWeight = Mathf.MoveTowards(rig.FaceWeight, hasFace ? 1f : 0f, fade);
+        }
+
+        // 指と手首の向きにこの手を使うか（指先が画面外のときは設定 ON で使わない）
+        private bool UseHand(ArmTrackingData data)
+        {
+            if (!data.HasHand)
+            {
+                return false;
+            }
+
+            // 判定を送らないトラッカー（VMC 以外の古い同梱版）は今まで通り使う
+            if (!_settings.trackingIdleWithoutFingertips || !data.HasFingertipInfo)
+            {
+                return true;
+            }
+
+            return data.FingertipsVisible;
+        }
+
+        // 指先が切れていて、この手を待機ポーズへ戻す対象なら true
+        private bool TipsHidden(ArmTrackingData data)
+        {
+            return _settings.trackingIdleWithoutFingertips && data.HasHand && data.HasFingertipInfo
+                && !data.FingertipsVisible;
         }
 
         private Vector3 ToAvatar(Vector3 cameraVector)

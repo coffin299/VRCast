@@ -4,6 +4,20 @@ VRCast 更新履歴 / Changelog
 新しいものが上です。各バージョンは日本語、英語の順に書いています。
 Newest first. Each version is written in Japanese, then English.
 
+■ 4.6.4 (2026-11-27)
+
+[日本語]
+- 設定プリセット（YAML / JSON）の読み込み上限を 10 MB に引き上げた
+- 書き出しツール: 書き出したアバターでマテリアルや BlendShape が欠けることがある問題を修正（詳しくは書き出しツールの更新履歴。書き出し直しが必要）
+- 書き出しツール: 1 つの表情に含められる BlendShape の上限を 2048 に引き上げた（詳しくは書き出しツールの更新履歴。書き出し直しが必要）
+- 指先が画面の端で切れているときは、その手を待機ポーズに戻す設定を追加（トラッキングタブ。既定は ON。腕の位置は肩・肘・手首が映っていればそのままです）
+
+[English]
+- Raised the settings preset (YAML / JSON) import size limit to 10 MB
+- Converter: fixed exported avatars sometimes missing materials or blend shapes (see the converter changelog; re-export required)
+- Converter: raised the blend shapes per expression limit to 2048 (see the converter changelog; re-export required)
+- Added an option to return a hand to the idle pose when its fingertips leave the frame (Tracking tab, on by default; the arm still follows when the shoulder, elbow and wrist are visible)
+
 ■ 4.6.3 (2026-11-18)
 
 [日本語]

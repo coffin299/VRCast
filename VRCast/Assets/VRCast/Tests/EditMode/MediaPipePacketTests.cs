@@ -359,6 +359,25 @@ namespace VRCast.Tests
             Assert.That(body.Left.Hand.Length, Is.EqualTo(MediaPipePacket.HandPointCount));
             Assert.That(Vector3.Distance(body.Left.Hand[20], new Vector3(0.01f, -0.02f, 0.03f)), Is.LessThan(1e-5f));
             Assert.That(body.Right.HasHand, Is.False);
+
+            // 指先の判定が無い古い送信は、判定なしのままであること
+            Assert.That(body.Left.HasFingertipInfo, Is.False);
+        }
+
+        [Test]
+        public void TryParse_HandTips_ReadsEachSide()
+        {
+            // 左手の指先は画面内、右手は画面の端で切れている
+            MediaPipePacket.Message message = CreateMessage();
+            message.leftHand = new float[MediaPipePacket.HandPointCount * 3];
+            message.rightHand = new float[MediaPipePacket.HandPointCount * 3];
+            message.handTips = new[] { 1, 0 };
+
+            Assert.That(Parse(message, out _, out _, out BodyTrackingFrame body), Is.True);
+            Assert.That(body.Left.HasFingertipInfo, Is.True);
+            Assert.That(body.Left.FingertipsVisible, Is.True);
+            Assert.That(body.Right.HasFingertipInfo, Is.True);
+            Assert.That(body.Right.FingertipsVisible, Is.False);
         }
 
         [Test]

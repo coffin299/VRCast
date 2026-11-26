@@ -24,6 +24,7 @@ VRCast から同じ手順で起動・カメラ一覧取得ができる。
     root        腰の画像上の位置と肩幅（x, y, 画像上の肩幅, 実寸の肩幅 m。無ければ空）
     leftHand    左手 21 点の world 座標（映っていなければ空）
     rightHand   右手 21 点の world 座標（映っていなければ空）
+    handTips    指先が画面内か（[左手, 右手] の 1/0。5 本の先がすべて内側なら 1）
 
 左右は MediaPipe の体のラベル（本人基準）、world 座標の x は MediaPipe の出力どおり（映像の右向き）。
 本人基準への変換は VRCast 側で行う。
@@ -1200,14 +1201,58 @@ def side_from_label(handedness):
     return "rightHand" if label == "Left" else "leftHand"
 
 
-def assign_hands(hand_result, pose_result):
+# 指先（親指・人差し指・中指・薬指・小指。MediaPipe Hand の番号）
+FINGERTIPS = (4, 8, 12, 16, 20)
+
+# 画面端からの割合。映っている手はこれより外へ出たら指先が切れたとみなす。
+# 切れた手は、これより内側へ戻るまで切れたまま（端でのちらつき防止）
+TIP_OUT_MARGIN = 0.02
+TIP_IN_MARGIN = 0.06
+
+
+def fingertips_in_frame(landmarks, margin):
+    """5 本の指先がすべて画面の margin より内側なら True。"""
+    if landmarks is None or len(landmarks) <= FINGERTIPS[-1]:
+        return False
+    limit = 1.0 - margin
+    for index in FINGERTIPS:
+        point = landmarks[index]
+        if point.x < margin or point.x > limit or point.y < margin or point.y > limit:
+            return False
+    return True
+
+
+class FingertipGate:
+    """左右の指先が画面内かを、端でちらつかないように覚える。"""
+
+    def __init__(self):
+        """左右とも、まだ画面内ではない状態から始める。"""
+        self._visible = {"leftHand": False, "rightHand": False}
+
+    def update(self, images):
+        """画像上の手（無ければ None）から [左手, 右手] の 1/0 を返す。"""
+        tips = []
+        for side in ("leftHand", "rightHand"):
+            # 映っている間は端まで許容し、切れた後は内側へ戻るまで切れたままにする
+            margin = TIP_OUT_MARGIN if self._visible[side] else TIP_IN_MARGIN
+            visible = fingertips_in_frame(images.get(side), margin)
+            self._visible[side] = visible
+            tips.append(1 if visible else 0)
+        return tips
+
+
+def assign_hands(hand_result, pose_result, tips=None):
     """検出した手を体のラベルと同じ基準の左手・右手へ割り当てる。
 
     体が映っていれば手首の位置が近い方、映っていなければ左右ラベルで決める。
+    tips があれば、同じ割り当てで指先が画面内かを handTips に足す。
     """
     assigned = {"leftHand": [], "rightHand": []}
-    # 手を推定していない・映っていなければ両方空
+    images = {"leftHand": None, "rightHand": None}
+    # 手を推定していない・映っていなければ両方空（指先も画面外に戻す）
     if hand_result is None or not hand_result.hand_world_landmarks:
+        if tips is not None:
+            assigned["handTips"] = tips.update(images)
         return assigned
 
     count = len(hand_result.hand_world_landmarks)
@@ -1243,6 +1288,10 @@ def assign_hands(hand_result, pose_result):
             side = "rightHand" if side == "leftHand" else "leftHand"
         assigned[side] = flatten_points(
             hand_result.hand_world_landmarks[index])
+        if hand_result.hand_landmarks and index < len(hand_result.hand_landmarks):
+            images[side] = hand_result.hand_landmarks[index]
+    if tips is not None:
+        assigned["handTips"] = tips.update(images)
     return assigned
 
 
@@ -1321,18 +1370,19 @@ class Inference:
         self.hands_fresh = True
 
 
-def build_packet(results, filters, aspect, stats, now, fresh=(True, True)):
+def build_packet(results, filters, aspect, stats, now, fresh=(True, True), tips=None):
     """推定結果を平滑化して、送信する JSON のバイト列を作る。
 
     results は (顔, 体, 手)、    filters は (FaceGuard, Smoother, CheekWidthMeter, MouthShiftMeter)、
     aspect は映像の高さ / 幅、fresh は (体を推定し直したか, 手を推定し直したか)。
+    tips は指先が画面内かの判定（FingertipGate。無ければ handTips は送らない）。
     """
     face_result, pose_result, hand_result = results
     guard, smoother, cheek, mouth = filters
     packet = {"v": PROTOCOL_VERSION}
     packet.update(face_fields(face_result))
     packet.update(pose_fields(pose_result))
-    packet.update(assign_hands(hand_result, pose_result))
+    packet.update(assign_hands(hand_result, pose_result, tips))
     # 手が顔にかぶっている間は頭の向きを止める（平滑化の前に置き換える）
     guard.apply(packet, face_result, hand_result, now)
     # 頬の幅の広がりを測り（VRCast 側で頬のふくらみに変える）、統計に最大を残す
@@ -1393,6 +1443,7 @@ def run(arguments):
     last_timestamp = -1
     smoother = Smoother(arguments.smoothing)
     guard = FaceGuard()
+    fingertips = FingertipGate()
     cheek = CheekWidthMeter()
     mouth = MouthShiftMeter()
     stats = Stats(arguments.status_interval, use_hands)
@@ -1515,7 +1566,8 @@ def run(arguments):
                     build_packet((face_result, pose_result, hand_result),
                                  (guard, smoother, cheek, mouth), aspect, stats,
                                  timestamp / 1000.0,
-                                 (inference.pose_fresh, inference.hands_fresh)),
+                                 (inference.pose_fresh, inference.hands_fresh),
+                                 fingertips),
                     target)
             except OSError as error:
                 # 受信側が未起動などの送信エラーは続行し、間隔を空けて警告する

@@ -20,6 +20,12 @@ namespace VRCast.Tracking
         // 手の 21 点（MediaPipe Hand Landmarker の番号順）。手が映っていなければ null
         public Vector3[] Hand;
 
+        // 指先が画面内かの判定を受信したか（古いトラッカーは false のまま）
+        public bool HasFingertipInfo;
+
+        // 親指から小指までの先がすべて画面内なら true（HasFingertipInfo が false のときは使わない）
+        public bool FingertipsVisible;
+
         public bool HasHand => Hand != null;
     }
 

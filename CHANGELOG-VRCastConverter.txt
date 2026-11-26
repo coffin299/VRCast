@@ -11,6 +11,18 @@ Newest first. Section headers are the app version that shipped the change.
 Raise `Packages/com.vrcast.converter/package.json` only when this file gets new entries,
 and set it to that same app version. App-only releases leave it unchanged.
 
+■ 4.6.4 (2026-11-27)
+
+[日本語]
+- 書き出したアバターでマテリアルや BlendShape が欠けることがある問題を修正（改変ツールがメモリ上だけに残したメッシュ・マテリアルをパッケージへ残す。既に書き出したアバターは書き出し直しが必要）
+- AAO の Freeze BlendShape が、書き出し時に表情用の BlendShape を消してしまうことがある問題を修正
+- 1 つの表情に含められる BlendShape の上限を 512 から 2048 に引き上げた（表情の件数上限は 512、metadata の読み込み上限は 16 MB。既に書き出したアバターは書き出し直しが必要）
+
+[English]
+- Fixed exported avatars sometimes missing materials or blend shapes (keep meshes and materials that edit tools left only in memory; re-export existing avatars)
+- Fixed AAO Freeze BlendShape sometimes removing expression blend shapes during export
+- Raised the blend shapes per expression limit from 512 to 2048 (expression count limit is 512, metadata read limit is 16 MB; re-export existing avatars)
+
 ■ 4.5.2 (2026-11-13)
 
 [日本語]

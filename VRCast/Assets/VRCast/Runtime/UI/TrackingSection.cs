@@ -577,6 +577,7 @@ namespace VRCast.UI
             // 腕の位置合わせと上半身の向き（両肩の線）は腕・手の体の推定を使うため、腕・手が ON のときだけ選べる
             if (_settings.trackingHands)
             {
+                DrawFingertipIdle();
                 DrawArmMatch();
                 DrawTorso();
             }
@@ -641,6 +642,36 @@ namespace VRCast.UI
             {
                 GuiControls.Hint(Loc.T("Full body: not visible (idle pose)", "全身: 映っていません（待機ポーズ）",
                     "전신: 보이지 않음 (대기 포즈)", "全身：未拍到（待机姿势）", "全身：未拍到（待機姿勢）"));
+            }
+        }
+
+        private void DrawFingertipIdle()
+        {
+            _settings.trackingIdleWithoutFingertips = GUILayout.Toggle(
+                _settings.trackingIdleWithoutFingertips,
+                Loc.T("Idle pose unless fingertips are in frame", "指先が映っていなければ待機ポーズ",
+                    "손가락 끝이 안 보이면 대기 포즈", "指尖不在画面内则待机姿势", "指尖不在畫面內則待機姿勢"));
+            if (!_settings.trackingIdleWithoutFingertips)
+            {
+                return;
+            }
+
+            GuiControls.Hint(Loc.T(
+                "Fingers and the wrist follow only while the thumb, index, middle, ring and little fingertips are all inside the frame. A hand clipped by the edge returns to the idle pose. The arm still follows when the shoulder, elbow and wrist are visible. Off keeps using the estimated fingers.",
+                "親指・人差し指・中指・薬指・小指の先がすべて画面内のときだけ、指と手首の向きを動かします。画面の端で切れている手は待機ポーズへ戻します。腕の位置は、肩・肘・手首が映っていればそのままです。OFF では切れていても推定した指を使います。",
+                "엄지·검지·중지·약지·소지의 끝이 모두 화면 안에 있을 때만 손가락과 손목 방향을 움직입니다. 화면 끝에서 잘린 손은 대기 포즈로 되돌립니다. 팔 위치는 어깨·팔꿈치·손목이 보이면 그대로입니다. 끄면 잘려 있어도 추정한 손가락을 사용합니다.",
+                "仅当拇指、食指、中指、无名指和小指的指尖都在画面内时，才驱动手指和手腕朝向。被画面边缘裁切的手会回到待机姿势。肩、肘、手腕可见时，手臂位置仍会跟随。关闭后，即使被裁切也使用估计出的手指。",
+                "僅當拇指、食指、中指、無名指和小指的指尖都在畫面內時，才驅動手指和手腕朝向。被畫面邊緣裁切的手會回到待機姿勢。肩、肘、手腕可見時，手臂位置仍會跟隨。關閉後，即使被裁切也使用估計出的手指。"));
+
+            var driver = _avatar.Get<HandTrackingDriver>();
+            if (driver != null && driver.FingertipsHidden)
+            {
+                GuiControls.Hint(Loc.T(
+                    "Fingertips are out of frame (that hand is in the idle pose)",
+                    "指先が画面の端で切れています（その手は待機ポーズ）",
+                    "손가락 끝이 화면 끝에서 잘림 (그 손은 대기 포즈)",
+                    "指尖被画面边缘裁切（该手为待机姿势）",
+                    "指尖被畫面邊緣裁切（該手為待機姿勢）"));
             }
         }
 

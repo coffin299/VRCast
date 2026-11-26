@@ -47,8 +47,8 @@ namespace VRCast.AvatarFormat
         // 任意エントリ: パーフェクトシンク化で生成した形状（頂点の移動量のバイナリ。アプリが書く）
         public const string PerfectSyncShapesEntry = MetadataPrefix + "perfect_sync_shapes.bin";
 
-        // metadata 1 ファイルの上限サイズ（1 MiB）
-        public const long MaxMetadataBytes = 1024 * 1024;
+        // metadata 1 ファイルの上限サイズ（16 MiB。表情キーが多いアバターの expressions.json 向け）
+        public const long MaxMetadataBytes = 16L * 1024 * 1024;
 
         // 生成した形状のバイナリの上限サイズ（64 MiB）
         public const long MaxPerfectSyncShapesBytes = 64L * 1024 * 1024;

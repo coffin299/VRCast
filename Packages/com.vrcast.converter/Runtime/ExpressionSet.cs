@@ -9,8 +9,9 @@ namespace VRCast.AvatarFormat
     public class ExpressionSet : IMetadata
     {
         // 信頼できない入力に対する上限
-        public const int MaxPresets = 256;
-        public const int MaxValuesPerPreset = 512;
+        // （ミルフィ等、表情キーが 600 超のアバターの 1 クリップを丸ごと入れるため Values は 2048）
+        public const int MaxPresets = 512;
+        public const int MaxValuesPerPreset = 2048;
         public const int MaxStringLength = 512;
 
         // 1 つのプリセットが覚えておく、停止時に姿勢を戻すボーンのパスの上限

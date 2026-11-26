@@ -74,10 +74,10 @@ FX コントローラー内の「BlendShape カーブのみ」のクリップを
 
 | フィールド | 内容 |
 | :--- | :--- |
-| `presets[].name` | 表示名（クリップ名、1〜512 文字）。最大 256 件 |
+| `presets[].name` | 表示名（クリップ名、1〜512 文字）。最大 512 件 |
 | `presets[].values[].path` | アバタールートからの相対パス（空 = ルート）。SkinnedMeshRenderer を持つこと |
 | `presets[].values[].blendShape` | BlendShape 名 |
-| `presets[].values[].weight` | 重み 0〜100。1 プリセット最大 512 件 |
+| `presets[].values[].weight` | 重み 0〜100。1 プリセット最大 2048 件 |
 | `presets[].boneClip` | 任意。人体以外のボーンの legacy クリップ名（`VRCastBone_`。空 = ボーンは動かさない） |
 | `presets[].bonePaths` | 任意。そのクリップが動かすボーンの相対パス（最大 256。停止時に読み込み時の姿勢へ戻す） |
 
@@ -377,7 +377,7 @@ Runtime は読み込み時、メッシュを複製して形状を末尾に足し
 | エントリ名 | 上記の許可リストのみ |
 | manifest.json | 64 KiB 以下、JSON として有効、全必須フィールドが妥当 |
 | avatar.bundle | ZIP 上のサイズ = `bundleSize`、展開量を `bundleSize` で打ち切り、SHA-256 = `bundleSha256` |
-| metadata/*.json | 1 MiB 以下、展開量を申告サイズで打ち切り。内容は `IMetadata.Validate` で検証（失敗は警告のみ） |
+| metadata/*.json | 16 MiB 以下、展開量を申告サイズで打ち切り。内容は `IMetadata.Validate` で検証（失敗は警告のみ） |
 | metadata/perfect_sync_shapes.bin | 64 MiB 以下、展開量を申告サイズで打ち切り。形式と値の範囲を検証（失敗は警告のみ） |
 | 生成後 | 許可リスト外のコンポーネントを破棄（Missing Script は件数を警告） |
 

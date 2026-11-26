@@ -419,6 +419,9 @@ namespace VRCast.Core
         // 顔の前の手を奥へ入れない（ピースなどで指が顔に重なるとき、奥行きの推定がずれても顔の手前に残す。頭の横の手はそのまま。既定 ON）
         public bool trackingKeepHandsInFront = true;
 
+        // 指先が画面内のときだけ指と手首の向きを動かす（切れている手は待機ポーズ。腕の位置は続ける。既定 ON）
+        public bool trackingIdleWithoutFingertips = true;
+
         // 上半身の向き（両肩の線から背骨・胸のひねり・左右の傾き。腕・手が ON のときだけ。MediaPipe のみ）
         public bool trackingTorso = true;
 

@@ -68,6 +68,9 @@ namespace VRCast.Converter.Editor
             public int RemovedInactiveObjects;
             public int FxToggleCount;
             public int MissingBoneRenderers;
+            public int PersistedMeshes;
+            public int PersistedMaterials;
+            public int PersistedTextures;
             public int ReadableMeshes;
             public int ShaderVariants;
             public int ShaderVariantShaders;
@@ -418,6 +421,21 @@ namespace VRCast.Converter.Editor
                 report.ExtraBoneClips = extraBones.Clips;
                 report.ExpressionCount = expressions.presets.Length;
                 report.ExtraExpressionCount = extracted.ExtraAdded + extraBones.PresetsAdded;
+
+                // 改変ツールがメモリ上だけに作ったメッシュ・マテリアルをディスクへ残す
+                // （残さないと Prefab 化で参照が欠け、アプリでマゼンタや BlendShape 無しになる）
+                ExportAssetPersister.Result persisted = ExportAssetPersister.Apply(clone, tempFolder);
+                report.PersistedMeshes = persisted.Meshes;
+                report.PersistedMaterials = persisted.Materials;
+                report.PersistedTextures = persisted.Textures;
+                if (persisted.Total > 0)
+                {
+                    ExportLog.Info(
+                        $"Saved {persisted.Meshes} mesh(es), {persisted.Materials} material(s), "
+                        + $"{persisted.Textures} texture(s) that were not yet assets so they stay in the package.",
+                        $"まだアセットでなかったメッシュ {persisted.Meshes}・マテリアル {persisted.Materials}・"
+                        + $"テクスチャ {persisted.Textures} を保存し、パッケージに残るようにしました。");
+                }
 
                 // アプリのパーフェクトシンク化で頂点を読めるよう、BlendShape を持つメッシュを読み書きできる複製にする
                 report.ReadableMeshes = ReadableMeshCopier.Apply(clone, tempFolder);

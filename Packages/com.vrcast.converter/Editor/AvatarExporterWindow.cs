@@ -32,7 +32,7 @@ namespace VRCast.Converter.Editor
 
         // 書き出しツールの版。package.json の version とそろえる（アプリの版とは別）。
         // 配布用 unitypackage には package.json が入らないため、画面に出す版はここが正になる
-        internal const string Version = "4.5.2";
+        internal const string Version = "4.6.4";
 
         // タブに出す名前（製品名と版）
         private static string WindowTitle => Title + " " + Version;
@@ -1168,6 +1168,10 @@ namespace VRCast.Converter.Editor
                 $"{removed}: {report.Strip.RemovedComponents}, " +
                 $"{missing}: {report.Strip.RemovedMissingScripts}, " +
                 $"{editorOnly}: {report.Strip.RemovedEditorOnlyObjects}" +
+                (report.PersistedMeshes + report.PersistedMaterials + report.PersistedTextures > 0
+                    ? "\n" + L("Saved non-asset refs", "未アセットの参照を保存", "비에셋 참조 저장", "保存未入库引用", "儲存未資產參照")
+                      + $": mesh {report.PersistedMeshes}, mat {report.PersistedMaterials}, tex {report.PersistedTextures}"
+                    : string.Empty) +
                 (report.ShaderVariants > 0
                     ? "\n" + L("Shader variants", "シェーダーバリアント", "셰이더 배리언트", "着色器变体", "著色器變體")
                       + $": {report.ShaderVariants} ({report.ShaderVariantShaders} "

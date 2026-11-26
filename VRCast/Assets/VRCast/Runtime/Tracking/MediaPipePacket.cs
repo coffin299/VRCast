@@ -100,6 +100,9 @@ namespace VRCast.Tracking
             // 手: 本人の左手・右手の 21 点の world 座標（映っていなければ空）
             public float[] leftHand;
             public float[] rightHand;
+
+            // 指先が画面内か（[左手, 右手] の 1/0。古いトラッカーは送らず null）
+            public int[] handTips;
         }
 
         /// <summary>
@@ -166,6 +169,7 @@ namespace VRCast.Tracking
             // 手の左右は体のラベル（本人基準）に合わせて送られてくるため、そのまま使う
             body.Left.Hand = ReadHand(message.leftHand);
             body.Right.Hand = ReadHand(message.rightHand);
+            ReadHandTips(message.handTips, ref body);
             return true;
         }
 
@@ -320,6 +324,20 @@ namespace VRCast.Tracking
                 Foot = ToUnity(points, foot),
                 Heel = hasHeel ? ToUnity(points, heel) : default,
             };
+        }
+
+        private static void ReadHandTips(int[] tips, ref BodyTrackingFrame body)
+        {
+            // 2 要素以外（古いトラッカーの null を含む）は判定なし
+            if (tips == null || tips.Length != 2)
+            {
+                return;
+            }
+
+            body.Left.HasFingertipInfo = true;
+            body.Left.FingertipsVisible = tips[0] != 0;
+            body.Right.HasFingertipInfo = true;
+            body.Right.FingertipsVisible = tips[1] != 0;
         }
 
         private static Vector3[] ReadHand(float[] values)
