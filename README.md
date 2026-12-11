@@ -42,7 +42,7 @@ OBS (Window Capture / Game Capture / Spout2) / 仮想カメラ (Discord / Zoom �
 
 ## 現在の状態
 
-**バージョン 4.6.4（製品版）**。変更点は [CHANGELOG.txt](CHANGELOG.txt)（日本語 / 英語、配布 zip にも同梱）。
+**バージョン 4.6.5（製品版）**。変更点は [CHANGELOG.txt](CHANGELOG.txt)（日本語 / 英語、配布 zip にも同梱）。
 
 **Milestone 1（Basic Avatar Runtime）**・**Milestone 2（Transparent Rendering）**・**Milestone 3（Expressions）**・**Milestone 4（Runtime Physics）**・**Milestone 5（Tracking）** 完了。
 VRChat アバターを書き出して `VRCast.exe` で表示し、待機ポーズ・表情切り替えをしつつ背景透過で OBS に取り込める。
@@ -171,6 +171,8 @@ VRM（VRoid Studio などで作った `.vrm`）は書き出し不要で、その
   決められないときは顔のメッシュ（Avatar Descriptor のリップシンク・まぶたのメッシュ）とみなす。
   AAO（Avatar Optimizer）の Trace and Optimize があれば、書き出す複製でだけ BlendShape の最適化を止める
   （FX で動かない BlendShape が消され、FaceEmo で編集した表情などが動かなくなるのを防ぐ）。
+  同じく、AAO のメッシュ統合（自動・手動の Merge Skinned Mesh）も複製でだけ止め、衣装・髪型を個別に表示・非表示できるようにする
+  （統合されると 1 つのメッシュにまとまり、アプリの Objects タブに個別に出てこなくなるため）。
 - Avatar Descriptor の Lip Sync（Viseme / JawFlap BlendShape）と Eyelids（BlendShape）設定を `metadata/descriptor.json` に書き出す。
   Eyelids 未設定の場合は顔メッシュの `まばたき` / `blink` / `eyeBlinkLeft`+`eyeBlinkRight` 等をまばたき用として推定する。
   ウインク用 BlendShape（`ウィンク`+`ウィンク右`、`wink_L`+`wink_R` 等）も推定して書き出す。

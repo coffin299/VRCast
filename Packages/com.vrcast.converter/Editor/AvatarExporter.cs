@@ -60,6 +60,7 @@ namespace VRCast.Converter.Editor
             public int StandClips;
             public AvatarPreprocessor.Mode Preprocess;
             public int OptimizerBlendShapeSettingsDisabled;
+            public int OptimizerMergeSettingsDisabled;
             public int ModularAvatarFallbackFixes;
             public int OutfitProblems;
             public int OutfitPosesFixed;
@@ -262,6 +263,9 @@ namespace VRCast.Converter.Editor
 
                 // 表情の BlendShape が最適化で消えないよう、最適化ツールの BlendShape の削除を複製でだけ止める
                 report.OptimizerBlendShapeSettingsDisabled = OptimizerGuard.KeepBlendShapes(clone);
+
+                // 衣装・髪型が 1 つにまとまらないよう、最適化ツールのメッシュ統合を複製でだけ止める（アプリの Objects タブで個別に切り替えるため）
+                report.OptimizerMergeSettingsDisabled = OptimizerGuard.KeepMeshesSeparate(clone);
 
                 yield return ExportJob.Step.ApplyingTools;
 

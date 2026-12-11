@@ -11,6 +11,14 @@ Newest first. Section headers are the app version that shipped the change.
 Raise `Packages/com.vrcast.converter/package.json` only when this file gets new entries,
 and set it to that same app version. App-only releases leave it unchanged.
 
+■ 4.6.5 (2026-12-12)
+
+[日本語]
+- AAO のメッシュ統合で衣装・髪型が 1 つにまとまり、アプリの Objects タブに個別に出てこない問題を修正（書き出すときだけメッシュ統合を止めます。既に書き出したアバターは書き出し直しが必要）
+
+[English]
+- Fixed outfits and hair being merged into one mesh by AAO, so they did not appear separately in the app's Objects tab (mesh merging is turned off only while exporting; re-export existing avatars)
+
 ■ 4.6.4 (2026-11-27)
 
 [日本語]

@@ -4,6 +4,16 @@ VRCast 更新履歴 / Changelog
 新しいものが上です。各バージョンは日本語、英語の順に書いています。
 Newest first. Each version is written in Japanese, then English.
 
+■ 4.6.5 (2026-12-12)
+
+[日本語]
+- 書き出しツール: AAO のメッシュ統合で衣装・髪型が 1 つにまとまり、Objects タブに個別に出てこない問題を修正（詳しくは書き出しツールの更新履歴。書き出し直しが必要）
+- Objects タブで、AAO のメッシュ統合が適用済みのアバターを開いたときに注意書きを表示するようにした
+
+[English]
+- Converter: fixed outfits and hair being merged into one mesh by AAO, so they did not appear separately in the Objects tab (see the converter changelog; re-export required)
+- Added a warning in the Objects tab when an avatar with AAO mesh merging applied is loaded
+
 ■ 4.6.4 (2026-11-27)
 
 [日本語]

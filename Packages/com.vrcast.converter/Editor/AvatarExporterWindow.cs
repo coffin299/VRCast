@@ -32,7 +32,7 @@ namespace VRCast.Converter.Editor
 
         // 書き出しツールの版。package.json の version とそろえる（アプリの版とは別）。
         // 配布用 unitypackage には package.json が入らないため、画面に出す版はここが正になる
-        internal const string Version = "4.6.4";
+        internal const string Version = "4.6.5";
 
         // タブに出す名前（製品名と版）
         private static string WindowTitle => Title + " " + Version;
@@ -1147,6 +1147,7 @@ namespace VRCast.Converter.Editor
                 $"Humanoid: {report.IsHumanoid}\n" +
                 $"{preprocess}: {preprocessMode}" +
                 (report.OptimizerBlendShapeSettingsDisabled > 0 ? " (AAO BlendShape optimization: off)" : string.Empty) +
+                (report.OptimizerMergeSettingsDisabled > 0 ? " (AAO mesh merge: off)" : string.Empty) +
                 "\n" +
                 $"{attached}: {report.ModularAvatarFallbackFixes}\n" +
                 $"{baked}: {report.BakedFxClips}\n" +

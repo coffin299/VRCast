@@ -25,10 +25,16 @@ namespace VRCast.UI
         // 親が OFF で見えていない行の文字の濃さ
         private const float HiddenRowAlpha = 0.5f;
 
+        // AAO の自動メッシュ統合で生成されるオブジェクト名の先頭（既に統合済みのアバターを判別するため）
+        private const string AaoAutoMergePrefix = "$$AAO_AUTO_MERGE";
+
         private readonly AvatarSession _session;
         private readonly AvatarComponentCache _avatar;
         private readonly AppSettings _settings;
         private AvatarObjects _objects;
+
+        // AAO でメッシュ統合されたオブジェクトを含むか（アバター切替時に 1 回だけ調べる）
+        private bool _hasAaoMergedMesh;
 
         // 開いている行の番号（アバター切替時に閉じる）
         private readonly HashSet<int> _expanded = new HashSet<int>();
@@ -74,6 +80,16 @@ namespace VRCast.UI
                 $"与 Unity 的 Hierarchy 顺序相同。勾选显示，取消则隐藏。用导出工具的“也导出未激活的对象”导出时，在场景中关闭的对象也会以关闭状态包含在内。已更改 {_objects.ChangedCount} 个。按虚拟形象分别保存。",
                 $"與 Unity 的 Hierarchy 順序相同。勾選顯示，取消則隱藏。用匯出工具的「也匯出未啟用的物件」匯出時，在場景中關閉的物件也會以關閉狀態包含在內。已變更 {_objects.ChangedCount} 個。依虛擬形象分別儲存。"));
 
+            if (_hasAaoMergedMesh)
+            {
+                GuiControls.Warning(Loc.T(
+                    "This avatar has AAO mesh merging applied, so outfits and hair may not be listed separately. Re-export the avatar with the latest converter.",
+                    "AAO のメッシュ統合が適用されたアバターのため、衣装や髪型を個別に表示・非表示できない場合があります。最新の書き出しツールで書き出し直してください。",
+                    "AAO 메시 병합이 적용된 아바타여서 의상이나 머리카락을 개별적으로 표시/숨김하지 못할 수 있습니다. 최신 내보내기 도구로 다시 내보내세요.",
+                    "此虚拟形象已应用 AAO 网格合并，可能无法单独显示或隐藏服装、发型。请使用最新的导出工具重新导出。",
+                    "此虛擬形象已套用 AAO 網格合併，可能無法單獨顯示或隱藏服裝、髮型。請使用最新的匯出工具重新匯出。"));
+            }
+
             DrawFilters();
             DrawButtons();
 
@@ -101,9 +117,32 @@ namespace VRCast.UI
 
                 // VRChat のメニューで切り替えるものが分かるアバターは、その一覧から始める
                 _fxOnly = _objects != null && _objects.FxToggleCount > 0;
+
+                // AAO の自動メッシュ統合が適用済みのアバターか調べる
+                _hasAaoMergedMesh = HasAaoMergedMesh(_objects);
             }
 
             return _avatar.HasAvatar;
+        }
+
+        private static bool HasAaoMergedMesh(AvatarObjects objects)
+        {
+            if (objects == null)
+            {
+                return false;
+            }
+
+            foreach (AvatarObjects.Node node in objects.Nodes)
+            {
+                // AAO が生成した統合メッシュ名があれば、統合済みとみなす
+                if (!string.IsNullOrEmpty(node.Name)
+                    && node.Name.StartsWith(AaoAutoMergePrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private void DrawFilters()
