@@ -11,6 +11,7 @@ import socket
 import sys
 import threading
 import time
+from pathlib import Path
 
 from fbt_install import ensure_camera_packages, install, log, model_dir, relaunch_if_needed, verify
 
@@ -24,6 +25,7 @@ def parse_arguments():
     parser.add_argument("--height", type=int, default=1080)
     parser.add_argument("--fps", type=int, default=30)
     parser.add_argument("--delegate", choices=("cpu", "gpu"), default="gpu")
+    parser.add_argument("--video", default="", help="loop a video file instead of opening a camera")
     parser.add_argument("--pose-port", type=int, default=39741)
     parser.add_argument("--parent-pid", type=int, default=0)
     parser.add_argument("--model-dir", default="")
@@ -91,15 +93,29 @@ def status_line(fields):
     print("STATUS: " + json.dumps(fields), flush=True)
 
 
-def capture_loop(capture, latest, stop, parent, lost):
-    """カメラを読み続ける。連続して失敗したら停止を頼む。"""
+def capture_loop(capture, latest, stop, parent, lost, video_fps=0.0):
+    """カメラを読み続ける。動画入力なら元の FPS で再生し、末尾で先頭へ戻る。"""
     failures = 0
+    frame_interval = 1.0 / video_fps if video_fps > 0.0 else 0.0
+    next_frame_at = time.monotonic()
     while not stop.is_set():
         if not parent_alive(parent):
             stop.set()
             return
+        if frame_interval:
+            wait = next_frame_at - time.monotonic()
+            if wait > 0.0 and stop.wait(wait):
+                return
+
         ok, frame = capture.read()
         if not ok or frame is None:
+            if frame_interval:
+                import cv2
+                capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                next_frame_at = time.monotonic()
+                log("INFO", "video looped to first frame")
+                continue
+
             failures += 1
             if failures > 30:
                 lost["failed"] = True
@@ -109,35 +125,66 @@ def capture_loop(capture, latest, stop, parent, lost):
             continue
         failures = 0
         latest.put(frame)
+        if frame_interval:
+            next_frame_at += frame_interval
+            next_frame_at = max(next_frame_at, time.monotonic())
 
 
 def run_camera(args):
-    """カメラを開き、姿勢だけを送る。"""
+    """カメラまたはループ動画を開き、姿勢だけを送る。"""
     log("INFO", "checking camera runtime dependencies")
     ensure_camera_packages()
     import cv2
 
     root = model_dir(args.model_dir)
     ready, reason = verify(args.model_dir)
-    capture = cv2.VideoCapture(args.camera, cv2.CAP_DSHOW)
-    capture.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
-    capture.set(cv2.CAP_PROP_FRAME_HEIGHT, args.height)
-    capture.set(cv2.CAP_PROP_FPS, args.fps)
+    video_fps = 0.0
+    if args.video:
+        if not Path(args.video).is_file():
+            status_line({
+                "version": 1, "state": "error", "error": "video_missing", "model": reason,
+                "device": "none", "input_fps": 0, "infer_fps": 0, "infer_ms": 0,
+                "body": "lost", "left_hand": "lost", "right_hand": "lost", "motion": "none",
+            })
+            log("ERROR", "video_missing")
+            return 2
+        capture = cv2.VideoCapture(args.video)
+        reported_fps = capture.get(cv2.CAP_PROP_FPS)
+        video_fps = reported_fps if 1.0 <= reported_fps <= 120.0 else float(args.fps)
+        args.camera = "video"
+        args.width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)) or args.width
+        args.height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)) or args.height
+    else:
+        capture = cv2.VideoCapture(args.camera, cv2.CAP_DSHOW)
+        capture.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
+        capture.set(cv2.CAP_PROP_FRAME_HEIGHT, args.height)
+        capture.set(cv2.CAP_PROP_FPS, args.fps)
     if not capture.isOpened():
+        error = "video_open_failed" if args.video else "camera_busy"
         status_line({
-            "version": 1, "state": "error", "error": "camera_busy", "model": reason,
+            "version": 1, "state": "error", "error": error, "model": reason,
             "device": "none", "input_fps": 0, "infer_fps": 0, "infer_ms": 0,
             "body": "lost", "left_hand": "lost", "right_hand": "lost", "motion": "none",
         })
-        log("ERROR", "camera_busy")
+        log("ERROR", error)
         return 2
-    log("INFO", f"camera opened: {args.camera} ({args.width}x{args.height} @ {args.fps} fps)")
+    if args.video and capture.get(cv2.CAP_PROP_FRAME_COUNT) <= 0:
+        capture.release()
+        status_line({
+            "version": 1, "state": "error", "error": "video_empty", "model": reason,
+            "device": "none", "input_fps": 0, "infer_fps": 0, "infer_ms": 0,
+            "body": "lost", "left_hand": "lost", "right_hand": "lost", "motion": "none",
+        })
+        log("ERROR", "video_empty")
+        return 2
+    source_name = f"video ({video_fps:.2f} fps)" if args.video else f"camera {args.camera} ({args.fps} fps)"
+    log("INFO", f"input opened: {source_name}, {args.width}x{args.height}")
 
     stop = threading.Event()
     latest = Latest()
     lost = {"failed": False}
     threading.Thread(
-        target=capture_loop, args=(capture, latest, stop, args.parent_pid, lost), daemon=True).start()
+        target=capture_loop, args=(capture, latest, stop, args.parent_pid, lost, video_fps), daemon=True).start()
 
     status_line(current_status(
         args, reason, "none", "none", 0.0, 0.0, 0.0, "initializing"))
@@ -283,7 +330,7 @@ def current_status(args, model, device, motion, input_fps, infer_fps, infer_ms, 
     return {
         "version": 1,
         "state": state,
-        "camera": str(args.camera),
+        "camera": "video" if args.video else str(args.camera),
         "input_width": args.width,
         "input_height": args.height,
         "input_fps": round(input_fps, 2),

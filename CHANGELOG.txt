@@ -7,13 +7,15 @@ Newest first. Each version is written in Japanese, then English.
 ■ 未リリース / Unreleased
 
 [日本語]
+- 実験的な全身トラッキングで、`VRCAST_FBT_TEST_VIDEO` に指定した動画を元の FPS でループ再生し、カメラ入力の代わりに使えるようにした
+- 姿勢を見失ったとき、アバターの回転が直前の姿勢に残り続けないようにした
 - 再起動しても、取得済みのモデルを最初から取り直さないようにした
 - 全身トラッキングのタブを、トラッキングタブの下に追加した
 - 全身トラッキングと、トラッキングタブの方式を同時にオンにできないようにした
 - 動きのなめらかさを、全身トラッキングの設定と区切って、トラッカーの動作と同じまとまりに表示するようにした
 - 実験的な全身トラッキングのカメラ一覧が空のまま、更新で画面が固まる問題を修正
 - 実験的な全身トラッキングの Python 環境を、アプリの隣（VRCast_Data）へ置くようにした
-- MediaPipe の全身トラッキングを削除し、実験的な全身トラッキングを入力元のすぐ下へ移した
+- 実験的な全身トラッキングを MediaPipe BlazePose GHUM Heavy と Hand Landmarker に切り替えた
 - 実験的な全身トラッキングで、付属のままの pip だとモデル取得とカメラ起動が止まる問題を修正
 - 実験的な全身トラッキングの取得状況が文字化けする問題を修正
 - 実験的な全身トラッキングの「モデルを取得」を、ほかの主なボタンと同じ色にした
@@ -29,13 +31,15 @@ Newest first. Each version is written in Japanese, then English.
 - 実験的な全身トラッキングのライセンス名から、原文を開けるようにした
 
 [English]
+- Experimental full-body tracking can use the video in `VRCAST_FBT_TEST_VIDEO` as a looping camera input at the video's frame rate
+- Fixed the avatar keeping its last rotation after pose detection is lost
 - A finished model download is kept across restarts instead of starting over
 - Added a Full-body tracking tab under the Tracking tab
 - Full-body tracking and a Tracking-tab method can no longer be on at the same time
 - Grouped motion smoothing with tracker mode, separated from the full-body tracking settings
 - Fixed the experimental full-body tracking camera list staying empty and freezing when refreshed
 - Experimental full-body tracking now keeps its Python environment next to the app (VRCast_Data)
-- Removed MediaPipe full-body tracking and moved experimental full-body tracking to just under the input source
+- Switched experimental full-body tracking to MediaPipe BlazePose GHUM Heavy and Hand Landmarker
 - Fixed experimental full-body tracking stopping during model download and camera startup when pip is still the version bundled with Python
 - Fixed garbled progress text while experimental full-body tracking downloads models
 - Made the experimental full-body tracking download button match the other main buttons

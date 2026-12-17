@@ -569,13 +569,17 @@ namespace VRCast.Tracking
         {
             return _settings.experimentalFbtCameraIndex + ":" + _settings.experimentalFbtWidth + "x"
                 + _settings.experimentalFbtHeight + "@" + _settings.experimentalFbtFps
-                + ("|" + (_settings.experimentalFbtUseGpu ? "gpu" : "cpu"));
+                + "|" + (_settings.experimentalFbtUseGpu ? "gpu" : "cpu")
+                + "|" + TestVideoPath();
         }
 
         private string CameraArguments()
         {
-            int index = Mathf.Max(0, _settings.experimentalFbtCameraIndex);
-            return "-c " + index
+            string video = TestVideoPath();
+            string source = string.IsNullOrWhiteSpace(video)
+                ? "-c " + Mathf.Max(0, _settings.experimentalFbtCameraIndex)
+                : "--video \"" + video.Replace("\"", string.Empty) + "\"";
+            return source
                 + " -w " + _settings.experimentalFbtWidth
                 + " --height " + _settings.experimentalFbtHeight
                 + " --fps " + _settings.experimentalFbtFps
@@ -583,6 +587,11 @@ namespace VRCast.Tracking
                 + " --pose-port " + PosePort
                 + " --parent-pid " + _parentPid
                 + " --model-dir \"" + ModelDirectory() + "\"";
+        }
+
+        private static string TestVideoPath()
+        {
+            return Environment.GetEnvironmentVariable("VRCAST_FBT_TEST_VIDEO")?.Trim() ?? string.Empty;
         }
 
         private string InstallArguments()

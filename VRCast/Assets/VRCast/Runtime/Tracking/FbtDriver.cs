@@ -468,11 +468,15 @@ namespace VRCast.Tracking
                     parent = HumanoidRetarget.Parent[parent];
                 }
 
-                Quaternion local = _drive[bone]
-                    ? _rotationFilters[bone].Filter(_target[bone], Time.deltaTime,
+                Quaternion local = Quaternion.identity;
+                if (_drive[bone])
+                {
+                    Quaternion tracked = _rotationFilters[bone].Filter(_target[bone], Time.deltaTime,
                         _landmarkFrame ? LandmarkMinCutoff : MinCutoff,
-                        _landmarkFrame ? LandmarkBeta : Beta)
-                    : Quaternion.identity;
+                        _landmarkFrame ? LandmarkBeta : Beta);
+                    local = Quaternion.Slerp(Quaternion.identity, tracked, _weight);
+                }
+
                 world[bone] = parentWorld * local;
             }
 
