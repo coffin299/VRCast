@@ -10,11 +10,15 @@ Newest first. Each version is written in Japanese, then English.
 - 実験的な全身トラッキングを追加（Web カメラ 1 台で体と指。既定は OFF。モデルは初回にこの PC へ取得する）
 - 実験的な全身トラッキングの説明がカードからはみ出す問題を修正
 - 実験的な全身トラッキングのモデル取得が始まらない問題を修正
+- 実験的な全身トラッキングで、この PC の Python に合う PyTorch を取得するようにした
+- 実験的な全身トラッキングで、カメラ用の OpenCV が未導入のまま起動して落ちる問題を修正
 
 [English]
 - Added experimental full-body tracking from one webcam, including fingers (off by default; models download to this PC the first time)
 - Fixed the experimental full-body tracking description overflowing its card
 - Fixed experimental full-body tracking model download failing to start
+- Experimental full-body tracking now downloads a PyTorch build that matches this PC's Python
+- Fixed experimental full-body tracking exiting because OpenCV was not installed yet
 
 ■ 4.6.5 (2026-12-12)
 

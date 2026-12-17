@@ -170,6 +170,45 @@ def extract_onnx(archive_path, destination):
             shutil.copyfileobj(source, output)
 
 
+# CUDA 12.6 の組。上から試し、この Python に wheel があるものを入れる。
+# GEM は torch 2.10 以上 3 未満。既定の Python 3.15 には 2.10 の wheel が無く、2.14 だけがある。
+CUDA_TORCH = (
+    ("torch==2.14.1+cu126", "torchvision==0.29.1+cu126"),
+    ("torch==2.10.0+cu126", "torchvision==0.25.0+cu126"),
+)
+
+
+def ensure_camera_packages():
+    """プレビューに必要な OpenCV と、カメラ一覧用の pygrabber を今の Python へ入れる。"""
+    missing = []
+    try:
+        import cv2  # noqa: F401
+    except ImportError:
+        missing.append("opencv-python>=4.8,<5")
+    try:
+        import pygrabber  # noqa: F401
+    except ImportError:
+        missing.append("pygrabber>=0.2")
+    if not missing:
+        return
+    log("INFO", "installing " + " ".join(missing))
+    subprocess.check_call([sys.executable, "-m", "pip", "install", *missing])
+
+
+def install_cuda_torch(python):
+    """この Python で取れる CUDA 版 PyTorch を入れる。どれも無ければ失敗させる。"""
+    index = "https://download.pytorch.org/whl/cu126"
+    for packages in CUDA_TORCH:
+        result = subprocess.run(
+            [str(python), "-m", "pip", "install", *packages, "--index-url", index],
+            check=False,
+        )
+        if result.returncode == 0:
+            log("INFO", " ".join(packages))
+            return
+    raise RuntimeError("torch_unavailable")
+
+
 def ensure_environment():
     """仮想環境を作り、CUDA 版 PyTorch のあと GEM を入れる。render extra は入れない。"""
     python = venv_python()
@@ -177,15 +216,16 @@ def ensure_environment():
         log("INFO", "creating the GEM-X virtual environment")
         subprocess.check_call([sys.executable, "-m", "venv", str(python.parent.parent)])
     subprocess.check_call([str(python), "-m", "pip", "install", "--upgrade", "pip"])
-    # GEM を入れる前に CUDA 版を入れる（後から CPU 版で上書きされないようにする）
+    # カメラは PyTorch が無くても開く。先に入れて、取得が途中で止まってもプレビューは動くようにする
     subprocess.check_call([
         str(python), "-m", "pip", "install",
-        "torch==2.10.0+cu126", "torchvision==0.25.0+cu126",
-        "--index-url", "https://download.pytorch.org/whl/cu126",
+        "opencv-python>=4.8,<5", "pygrabber>=0.2",
     ])
+    # GEM を入れる前に CUDA 版を入れる（後から CPU 版で上書きされないようにする）
+    install_cuda_torch(python)
     subprocess.check_call([
         str(python), "-m", "pip", "install",
-        "opencv-python", "pygrabber", "huggingface_hub", "onnxruntime",
+        "huggingface_hub", "onnxruntime",
     ])
     source = model_dir(None) / "src" / "GEM-X"
     if not (source / "pyproject.toml").exists() and not (source / "setup.py").exists():

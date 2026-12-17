@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from fbt_install import install, log, model_dir, verify
+from fbt_install import ensure_camera_packages, install, log, model_dir, verify
 
 
 def parse_arguments():
@@ -53,6 +53,7 @@ def camera_names():
 
 def list_cameras():
     """番号と名前を 1 行ずつ出す。"""
+    ensure_camera_packages()
     print("Available cameras:", flush=True)
     for index, name in enumerate(camera_names()):
         print(f"{index}: {name}", flush=True)
@@ -168,6 +169,7 @@ def encode_jpeg(frame):
 
 def run_camera(args):
     """カメラを開き、プレビューと姿勢を送る。"""
+    ensure_camera_packages()
     import cv2
 
     root = model_dir(args.model_dir)
