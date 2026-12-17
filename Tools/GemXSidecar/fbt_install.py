@@ -667,7 +667,13 @@ def environment_imports(python):
     if python is None or not Path(python).exists():
         return False
     completed = subprocess.run(
-        [str(python), "-c", "import torch, cv2, onnxruntime, mediapipe"],
+        [str(python), "-c", (
+            "import torch, cv2, onnxruntime, mediapipe; "
+            "from importlib.metadata import version; "
+            "from packaging.version import Version; "
+            "assert Version(mediapipe.__version__) >= Version('1.4.0'); "
+            "assert version('onnxruntime-gpu')"
+        )],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
@@ -726,7 +732,7 @@ def ensure_environment(root):
     # GEM を入れる前に CUDA 版を入れる（後から CPU 版で上書きされないようにする）
     install_cuda_torch(python)
     progress(index, count, "追加のパッケージを入れています", force=True)
-    run_checked(pip_command(python, "install", "huggingface_hub", "onnxruntime>=1.20,<2", "mediapipe>=0.10.14,<0.11"))
+    run_checked(pip_command(python, "install", "huggingface_hub", "onnxruntime>=1.20,<2", "mediapipe>=1.4,<2"))
     if not (source / "pyproject.toml").exists() and not (source / "setup.py").exists():
         source.parent.mkdir(parents=True, exist_ok=True)
         progress(index, count, "GEM-X を取得しています", force=True)
@@ -734,6 +740,13 @@ def ensure_environment(root):
     # Body Pose 用の追加依存は仮想環境内に留める。Hand は小さな MediaPipe task を使う。
     progress(index, count, "GEM-X を入れています", force=True)
     run_checked(pip_command(python, "install", "-e", ".[video]"), cwd=str(source))
+    # GEM-X の video extra は CPU 版 ORT を依存に持つため、CUDA 版を最後に入れる。
+    # 1.20 は CUDA 12.x / cuDNN 9 で、cu126 PyTorch の DLL preload と組み合わせられる。
+    # Python 3.14 は 1.20 の wheel 対象外なので CUDA 12.8 対応系列を使う。
+    ort_gpu = "onnxruntime-gpu>=1.26,<1.27" if venv_minor(python) == 14 else "onnxruntime-gpu>=1.20,<1.21"
+    progress(index, count, "GPU 推論パッケージを準備しています", force=True)
+    run_checked(pip_command(python, "uninstall", "-y", "onnxruntime", "onnxruntime-gpu"))
+    run_checked(pip_command(python, "install", "--upgrade", ort_gpu, "mediapipe>=1.4,<2"))
     return python
 
 

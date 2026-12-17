@@ -140,6 +140,8 @@ class PoseEngine:
         self._names = None
         self._roles = None
         self._last_hand_timestamp = 0
+        self.detector_device = "cpu"
+        self.hand_device = "cpu"
         self.error = None
 
     def load(self):
@@ -170,22 +172,48 @@ class PoseEngine:
         self._names = None
         self._roles = {}
         from gem.common.detectors import YOLOXONNX
-        self._detector = YOLOXONNX(
-            str(weights / "yolox_humanart.onnx"), score_thr=0.3, device="cpu")
+        try:
+            self._detector = YOLOXONNX(
+                str(weights / "yolox_humanart.onnx"), score_thr=0.3, device=self.device)
+            self.detector_device = self.device
+        except Exception as error:  # noqa: BLE001 - CUDA EP unavailable: preserve CPU tracking
+            self._report(f"CUDA person detector unavailable; using CPU ({error})")
+            self._detector = YOLOXONNX(
+                str(weights / "yolox_humanart.onnx"), score_thr=0.3, device="cpu")
+            self.detector_device = "cpu"
+        self._report(f"Person detector ready on {self.detector_device}")
         hand_path = self.model_root / "models" / "hand_landmarker.task"
         if hand_path.exists():
             self._report("Loading MediaPipe Hand Landmarker")
             self._mp = mp
-            self._hand = mp_vision.HandLandmarker.create_from_options(
-                mp_vision.HandLandmarkerOptions(
-                    base_options=mp_python.BaseOptions(model_asset_path=str(hand_path)),
-                    running_mode=mp_vision.RunningMode.VIDEO,
-                    num_hands=2,
-                    min_hand_detection_confidence=0.5,
-                    min_hand_presence_confidence=0.4,
-                    min_tracking_confidence=0.5,
-                )
+            hand_options = dict(
+                running_mode=mp_vision.RunningMode.VIDEO,
+                num_hands=2,
+                min_hand_detection_confidence=0.5,
+                min_hand_presence_confidence=0.4,
+                min_tracking_confidence=0.5,
             )
+
+            def create_hand(delegate):
+                return mp_vision.HandLandmarker.create_from_options(
+                    mp_vision.HandLandmarkerOptions(
+                        base_options=mp_python.BaseOptions(
+                            model_asset_path=str(hand_path), delegate=delegate),
+                        **hand_options,
+                    )
+                )
+
+            gpu_delegate = getattr(getattr(mp_python.BaseOptions, "Delegate", None), "GPU", None)
+            if self.device == "cuda" and gpu_delegate is not None:
+                try:
+                    self._hand = create_hand(gpu_delegate)
+                    self.hand_device = "gpu"
+                except (RuntimeError, ValueError) as error:
+                    self._report(f"MediaPipe GPU unavailable; using CPU ({error})")
+                    self._hand = create_hand(mp_python.BaseOptions.Delegate.CPU)
+            else:
+                self._hand = create_hand(mp_python.BaseOptions.Delegate.CPU)
+            self._report(f"MediaPipe Hand Landmarker ready on {self.hand_device}")
         else:
             self._mp = None
             self.error = self.error or "hand_model_missing"
@@ -193,6 +221,11 @@ class PoseEngine:
         self.motion = "unavailable_streaming"
         self._report("Inference models loaded")
         return self.error is None
+
+    @property
+    def status_device(self):
+        """現在選択されている各推論デバイスを短く表示する。"""
+        return f"body {self.device}, det {self.detector_device}, hands {self.hand_device}"
 
     def _report(self, message):
         """長いモデル初期化の現在位置を Sidecar のログへ送る。"""
@@ -270,7 +303,7 @@ class PoseEngine:
         camera = np.asarray(pose_intrinsics(width, height, None), dtype=np.float32)
         # GEM-X は推論サービス側の autocast をサポートし、SOMA geometry は
         # predictor 内で FP32 に戻る。Tensor Core を使ってBody Poseを高速化する。
-        with self._torch.autocast(
+        with self._torch.inference_mode(), self._torch.autocast(
             device_type="cuda", dtype=self._torch.float16, enabled=self.device == "cuda"):
             prediction = self._body.predict(rgb, box, camera)
         joints, overlay, skeleton_ok = self._pack(prediction, "tracked", bind_names=True)

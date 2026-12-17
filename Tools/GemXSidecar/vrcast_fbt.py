@@ -149,13 +149,13 @@ def run_camera(args):
             from fbt_infer import PoseEngine
             engine = PoseEngine(root, progress=lambda message: log("INFO", message))
             loaded = engine.load()
-            device = engine.device
+            device = engine.status_device
             motion = engine.motion
             if not loaded and engine.error:
                 reason = engine.error
                 log("WARN", engine.error)
             else:
-                log("INFO", f"inference models ready on {device}")
+                log("INFO", f"inference devices: {device}")
         except Exception as error:  # noqa: BLE001 - 推論不能でもカメラは続ける
             engine = None
             reason = "infer_failed"
