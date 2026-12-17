@@ -8,9 +8,13 @@ Newest first. Each version is written in Japanese, then English.
 
 [日本語]
 - 実験的な全身トラッキングを追加（Web カメラ 1 台で体と指。既定は OFF。モデルは初回にこの PC へ取得する）
+- 実験的な全身トラッキングの説明がカードからはみ出す問題を修正
+- 実験的な全身トラッキングのモデル取得が始まらない問題を修正
 
 [English]
 - Added experimental full-body tracking from one webcam, including fingers (off by default; models download to this PC the first time)
+- Fixed the experimental full-body tracking description overflowing its card
+- Fixed experimental full-body tracking model download failing to start
 
 ■ 4.6.5 (2026-12-12)
 

@@ -1649,23 +1649,32 @@ namespace VRCast.UI
                 "Experimental full-body tracking", "実験的な全身トラッキング", "실험적 전신 트래킹",
                 "实验性全身追踪", "實驗性全身追蹤"));
             GuiControls.Hint(Loc.T(
-                "Off by default. One webcam moves the body and fingers. The first time, review the licenses and download the models onto this PC. While this is on, the bundled webcam tracker does not open the camera. Fingers move only the avatar in this app. VRChat can receive 8 trackers (hips, chest, feet, knees, elbows). Body-motion streaming is not available.",
-                "既定は OFF。Web カメラ 1 台で体と指を動かします。最初にライセンスを確認し、モデルをこの PC へ取得します。ON のあいだ、同梱の Web カメラトラッキングはカメラを開きません。指はこのアプリのアバターだけが動きます。VRChat へは 8 点（腰・胸・両足・両膝・両肘）を送れます。体の動きの連続推定は、この版では使えません。",
-                "기본은 꺼짐. 웹캠 1대로 몸과 손가락을 움직입니다. 처음에는 라이선스를 확인한 뒤 모델을 이 PC에 받습니다. 켜져 있는 동안 포함된 웹캠 트래커는 카메라를 열지 않습니다. 손가락은 이 앱의 아바타만 움직입니다. VRChat에는 8개(허리·가슴·양발·양무릎·양팔꿈치)를 보낼 수 있습니다. 몸 동작의 연속 추정은 이 버전에서 사용할 수 없습니다.",
-                "默认关闭。一台网络摄像头驱动身体和手指。第一次请确认许可，再把模型下载到这台电脑。开启期间，内置的摄像头追踪不会打开相机。手指只驱动本应用里的形象。可向 VRChat 发送 8 个追踪器（腰、胸、双脚、双膝、双肘）。身体动作的连续估计在这个版本里不可用。",
-                "預設關閉。一台網路攝影機驅動身體和手指。第一次請確認授權，再把模型下載到這台電腦。開啟期間，內建的攝影機追蹤不會打開相機。手指只驅動本應用裡的形象。可向 VRChat 傳送 8 個追蹤器（腰、胸、雙腳、雙膝、雙肘）。身體動作的連續估計在這個版本裡不可用。"));
+                "Off by default. One webcam moves the body and fingers.",
+                "既定は OFF。Web カメラ 1 台で体と指を動かします。",
+                "기본은 꺼짐. 웹캠 1대로 몸과 손가락을 움직입니다.",
+                "默认关闭。一台网络摄像头驱动身体和手指。",
+                "預設關閉。一台網路攝影機驅動身體和手指。"));
+            GuiControls.Hint(Loc.T(
+                "Review the licenses, then download the models onto this PC.",
+                "ライセンスを確認してから、モデルをこの PC へ取得します。",
+                "라이선스를 확인한 뒤 모델을 이 PC에 받습니다.",
+                "请先确认许可，再把模型下载到这台电脑。",
+                "請先確認授權，再把模型下載到這台電腦。"));
             _settings.experimentalFbtEnabled = GUILayout.Toggle(
                 _settings.experimentalFbtEnabled,
                 Loc.T("Enable experimental full-body tracking", "実験的な全身トラッキングを有効にする",
                     "실험적 전신 트래킹 사용", "启用实验性全身追踪", "啟用實驗性全身追蹤"));
             _fbtLicenseAccepted = GUILayout.Toggle(
                 _fbtLicenseAccepted,
-                Loc.T(
-                    "I have reviewed the NVIDIA Open Model License, Apache-2.0, OpenMDW-1.1, and the SOMA / HumanArt / hand-detector terms",
-                    "NVIDIA Open Model License、Apache-2.0、OpenMDW-1.1、SOMA・HumanArt・手の検出の条件を確認した",
-                    "NVIDIA Open Model License, Apache-2.0, OpenMDW-1.1, SOMA·HumanArt·손 검출 조건을 확인했습니다",
-                    "已确认 NVIDIA Open Model License、Apache-2.0、OpenMDW-1.1，以及 SOMA、HumanArt、手部检测的条款",
-                    "已確認 NVIDIA Open Model License、Apache-2.0、OpenMDW-1.1，以及 SOMA、HumanArt、手部偵測的條款"));
+                Loc.T("I have reviewed the licenses", "ライセンスを確認した",
+                    "라이선스를 확인했습니다", "已确认许可", "已確認授權"));
+            GuiControls.Hint("NVIDIA Open Model License、Apache-2.0、OpenMDW-1.1");
+            GuiControls.Hint(Loc.T(
+                "SOMA, HumanArt, hand detector",
+                "SOMA、HumanArt、手の検出",
+                "SOMA, HumanArt, 손 검출",
+                "SOMA、HumanArt、手部检测",
+                "SOMA、HumanArt、手部偵測"));
             GUI.enabled = _fbt != null && _fbtLicenseAccepted && !_fbt.IsInstalling;
             if (GUILayout.Button(Loc.T("Download models", "モデルを取得", "모델 받기", "下载模型", "下載模型")))
             {

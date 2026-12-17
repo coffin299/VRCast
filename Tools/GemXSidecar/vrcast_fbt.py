@@ -102,10 +102,10 @@ def capture_loop(capture, latest, stop, parent, lost):
         ok, frame = capture.read()
         if not ok or frame is None:
             failures += 1
-                if failures > 30:
-                    lost["failed"] = True
-                    stop.set()
-                    return
+            if failures > 30:
+                lost["failed"] = True
+                stop.set()
+                return
             time.sleep(0.01)
             continue
         failures = 0
