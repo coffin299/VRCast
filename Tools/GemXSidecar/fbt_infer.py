@@ -159,10 +159,10 @@ class PoseEngine:
             soma_assets=str(soma),
             device=self.device,
         )
-        self._names = self._joint_names(self._body)
-        self._roles = assign_roles(self._names) if self._names else {}
-        if "hips" not in self._roles.values():
-            self.error = "skeleton_mismatch"
+        # SOMA の geometry/runtime は初回 predict まで遅延初期化のため、
+        # ここでは触らず、関節位置が生成された後に名前を取得する。
+        self._names = None
+        self._roles = {}
         from gem.common.detectors import YOLOXONNX
         self._detector = YOLOXONNX(str(weights / "yolox_humanart.onnx"), device="cpu")
         hand_path = self.model_root / "models" / "hand_landmarker.task"
@@ -187,15 +187,32 @@ class PoseEngine:
 
     @staticmethod
     def _joint_names(predictor):
-        """ライブラリが公開している関節名。無ければ None（推測の番号では動かさない）。"""
-        geometry = getattr(predictor, "geometry", None)
-        for owner in (geometry, getattr(geometry, "model", None), predictor):
-            if owner is None:
+        """遅延初期化を含む SOMA ランタイムから公開関節名を探す。"""
+        queue = [predictor]
+        visited = set()
+        child_attributes = (
+            "geometry", "body_model", "runtime", "soma", "layer", "skeleton", "rig", "model", "template",
+        )
+        while queue and len(visited) < 64:
+            owner = queue.pop(0)
+            if owner is None or id(owner) in visited:
                 continue
+            visited.add(id(owner))
             for attribute in ("joint_names", "bone_names", "names"):
-                value = getattr(owner, attribute, None)
-                if value:
-                    return [str(name) for name in value]
+                try:
+                    value = getattr(owner, attribute, None)
+                    names = list(value) if value is not None and not isinstance(value, (str, bytes)) else []
+                except (AttributeError, RuntimeError, TypeError, ValueError):
+                    names = []
+                if names:
+                    return [str(name) for name in names]
+            for attribute in child_attributes:
+                try:
+                    child = getattr(owner, attribute, None)
+                except (AttributeError, RuntimeError, TypeError, ValueError):
+                    child = None
+                if child is not None and id(child) not in visited:
+                    queue.append(child)
         return None
 
     def infer(self, bgr):
@@ -217,7 +234,7 @@ class PoseEngine:
         if self._hand is not None:
             hand_joints = self._hands(rgb, joints)
             joints.extend(hand_joints)
-        return joints, skeleton_ok and self.error != "skeleton_mismatch", overlay
+        return joints, skeleton_ok and not str(self.error or "").startswith("skeleton_mismatch"), overlay
 
     def _hands(self, rgb, body_joints):
         """MediaPipe の 21 点から、指の曲げとスケルトン表示用の点を作る。"""
@@ -319,12 +336,19 @@ class PoseEngine:
         positions = prediction.joints_camera[0].detach().float().cpu().numpy()
         pixels = prediction.keypoints_2d[0].detach().float().cpu().numpy()
         rotations = self._rotations(prediction)
+        # GEM-X/SOMA は geometry.runtime を初回 predict 時に作るため、load 時に
+        # 見つからなかった関節名をここで再取得する。
+        if bind_names and self._names is None:
+            self._names = self._joint_names(self._body)
+            self._roles = assign_roles(self._names) if self._names else {}
         count = len(positions)
         names_match = bind_names and self._names is not None and len(self._names) == count
         rotations_match = rotations is not None and len(rotations) == count
         if bind_names and (not names_match or not rotations_match):
-            # 体の名前と回転の本数が違うときは、番号でボーンへ当てない
-            self.error = "skeleton_mismatch"
+            # 体の名前と回転の本数が違うときは、番号でボーンへ当てない。
+            name_count = "missing" if self._names is None else str(len(self._names))
+            rotation_count = "missing" if rotations is None else str(len(rotations))
+            self.error = f"skeleton_mismatch (positions={count}, names={name_count}, rotations={rotation_count})"
             names = self._names or [f"joint_{index}" for index in range(count)]
             roles = {}
             skeleton_ok = False
@@ -332,6 +356,8 @@ class PoseEngine:
             names = self._names
             roles = self._roles
             skeleton_ok = "hips" in roles.values() and "left_upper_arm" in roles.values() and "right_upper_arm" in roles.values()
+            if not skeleton_ok:
+                self.error = "skeleton_mismatch (required hips/upper arms not found in SOMA joint names)"
         else:
             names = [f"hand_joint_{index}" for index in range(count)]
             roles = {}
