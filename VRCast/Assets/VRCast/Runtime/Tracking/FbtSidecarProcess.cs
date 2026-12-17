@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
@@ -596,7 +597,9 @@ namespace VRCast.Tracking
             return _settings.experimentalFbtCameraIndex + ":" + _settings.experimentalFbtWidth + "x"
                 + _settings.experimentalFbtHeight + "@" + _settings.experimentalFbtFps
                 + "|" + (_settings.experimentalFbtUseGpu ? "gpu" : "cpu")
-                + "|" + TestVideoPath();
+                + "|" + TestVideoPath()
+                + "|" + TestVideoStartSeconds()
+                + "|" + TestVideoFreezeEnabled();
         }
 
         private string CameraArguments()
@@ -610,6 +613,7 @@ namespace VRCast.Tracking
                 + " --height " + _settings.experimentalFbtHeight
                 + " --fps " + _settings.experimentalFbtFps
                 + " --delegate " + (_settings.experimentalFbtUseGpu ? "gpu" : "cpu")
+                + TestVideoArguments()
                 + " --pose-port " + PosePort
                 + " --parent-pid " + _parentPid
                 + " --model-dir \"" + ModelDirectory() + "\"";
@@ -618,6 +622,35 @@ namespace VRCast.Tracking
         private static string TestVideoPath()
         {
             return Environment.GetEnvironmentVariable("VRCAST_FBT_TEST_VIDEO")?.Trim() ?? string.Empty;
+        }
+
+        private static string TestVideoArguments()
+        {
+            string arguments = string.Empty;
+            float startSeconds = TestVideoStartSeconds();
+            if (!string.IsNullOrWhiteSpace(TestVideoPath()) && startSeconds > 0f)
+            {
+                arguments += " --video-start-seconds " + startSeconds.ToString("0.###", CultureInfo.InvariantCulture);
+            }
+            if (!string.IsNullOrWhiteSpace(TestVideoPath()) && TestVideoFreezeEnabled())
+            {
+                arguments += " --video-freeze";
+            }
+            return arguments;
+        }
+
+        private static float TestVideoStartSeconds()
+        {
+            string value = Environment.GetEnvironmentVariable("VRCAST_FBT_TEST_VIDEO_START");
+            return float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float seconds)
+                ? Mathf.Max(0f, seconds)
+                : 0f;
+        }
+
+        private static bool TestVideoFreezeEnabled()
+        {
+            string value = Environment.GetEnvironmentVariable("VRCAST_FBT_TEST_VIDEO_FREEZE");
+            return value == "1" || string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
         }
 
         private string InstallArguments()

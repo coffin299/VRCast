@@ -26,6 +26,10 @@ def parse_arguments():
     parser.add_argument("--fps", type=int, default=30)
     parser.add_argument("--delegate", choices=("cpu", "gpu"), default="gpu")
     parser.add_argument("--video", default="", help="loop a video file instead of opening a camera")
+    parser.add_argument("--video-start-seconds", type=float, default=0.0,
+                        help="seek to a fixed video time before playback (test mode)")
+    parser.add_argument("--video-freeze", action="store_true",
+                        help="repeat one video frame for stable retargeting checks")
     parser.add_argument("--pose-port", type=int, default=39741)
     parser.add_argument("--parent-pid", type=int, default=0)
     parser.add_argument("--model-dir", default="")
@@ -93,7 +97,7 @@ def status_line(fields):
     print("STATUS: " + json.dumps(fields), flush=True)
 
 
-def capture_loop(capture, latest, stop, parent, lost, video_fps=0.0):
+def capture_loop(capture, latest, stop, parent, lost, video_fps=0.0, freeze=False):
     """カメラを読み続ける。動画入力なら元の FPS で再生し、末尾で先頭へ戻る。"""
     failures = 0
     frame_interval = 1.0 / video_fps if video_fps > 0.0 else 0.0
@@ -125,6 +129,13 @@ def capture_loop(capture, latest, stop, parent, lost, video_fps=0.0):
             continue
         failures = 0
         latest.put(frame)
+        if freeze:
+            while not stop.wait(0.05):
+                if not parent_alive(parent):
+                    stop.set()
+                    return
+                latest.put(frame)
+            return
         if frame_interval:
             next_frame_at += frame_interval
             next_frame_at = max(next_frame_at, time.monotonic())
@@ -149,6 +160,8 @@ def run_camera(args):
             log("ERROR", "video_missing")
             return 2
         capture = cv2.VideoCapture(args.video)
+        if args.video_start_seconds > 0.0:
+            capture.set(cv2.CAP_PROP_POS_MSEC, args.video_start_seconds * 1000.0)
         reported_fps = capture.get(cv2.CAP_PROP_FPS)
         video_fps = reported_fps if 1.0 <= reported_fps <= 120.0 else float(args.fps)
         args.camera = "video"
@@ -184,7 +197,9 @@ def run_camera(args):
     latest = Latest()
     lost = {"failed": False}
     threading.Thread(
-        target=capture_loop, args=(capture, latest, stop, args.parent_pid, lost, video_fps), daemon=True).start()
+        target=capture_loop,
+        args=(capture, latest, stop, args.parent_pid, lost, video_fps, args.video_freeze),
+        daemon=True).start()
 
     status_line(current_status(
         args, reason, "none", "none", 0.0, 0.0, 0.0, "initializing"))
