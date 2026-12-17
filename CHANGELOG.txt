@@ -7,6 +7,10 @@ Newest first. Each version is written in Japanese, then English.
 ■ 未リリース / Unreleased
 
 [日本語]
+- MediaPipe の全身トラッキングを削除し、実験的な全身トラッキングを入力元のすぐ下へ移した
+- 実験的な全身トラッキングで、付属のままの pip だとモデル取得とカメラ起動が止まる問題を修正
+- 実験的な全身トラッキングの取得状況が文字化けする問題を修正
+- 実験的な全身トラッキングの「モデルを取得」を、ほかの主なボタンと同じ色にした
 - 実験的な全身トラッキングを追加（Web カメラ 1 台で体と指。既定は OFF。モデルは初回にこの PC へ取得する）
 - 実験的な全身トラッキングの説明がカードからはみ出す問題を修正
 - 実験的な全身トラッキングのモデル取得が始まらない問題を修正
@@ -19,6 +23,10 @@ Newest first. Each version is written in Japanese, then English.
 - 実験的な全身トラッキングのライセンス名から、原文を開けるようにした
 
 [English]
+- Removed MediaPipe full-body tracking and moved experimental full-body tracking to just under the input source
+- Fixed experimental full-body tracking stopping during model download and camera startup when pip is still the version bundled with Python
+- Fixed garbled progress text while experimental full-body tracking downloads models
+- Made the experimental full-body tracking download button match the other main buttons
 - Added experimental full-body tracking from one webcam, including fingers (off by default; models download to this PC the first time)
 - Fixed the experimental full-body tracking description overflowing its card
 - Fixed experimental full-body tracking model download failing to start

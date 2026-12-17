@@ -152,7 +152,6 @@ namespace VRCast.UI
         public void Draw()
         {
             _avatar.Refresh();
-            DrawExperimentalFbt();
             DrawGeneral();
 
             // 無効時は詳細設定を出さない
@@ -188,6 +187,9 @@ namespace VRCast.UI
                 DrawHold();
                 DrawInputSource();
 
+                // 実験的な全身トラッキングは、以前の MediaPipe 全身があった入力元のすぐ下
+                DrawExperimentalFbt();
+
                 // 外部アプリ（併用を含む）は、接続に必要な IP アドレス・ポートを入力元のすぐ下に出す（見落とさないように）
                 TrackingSource network = TrackingSourceInfo.NetworkSourceOf(_settings.trackingSource);
                 if (network == TrackingSource.Vmc)
@@ -217,30 +219,16 @@ namespace VRCast.UI
 
         private void DrawHold()
         {
-            // 全身トラッキング中は顔が無くても止めない。表示は OFF にして、保存値は残す
-            bool fullBody = LegTrackingDriver.BlocksOtherMotion(_settings);
-            _settings.trackingStopWithoutFace = GuiControls.ToggleUnlessLocked(
-                _settings.trackingStopWithoutFace, fullBody,
+            _settings.trackingStopWithoutFace = GUILayout.Toggle(
+                _settings.trackingStopWithoutFace,
                 Loc.T("Don't track unless a face is found", "顔が見つからないときはトラッキングしない",
                     "얼굴을 찾지 못하면 트래킹하지 않기", "找不到脸时不进行追踪", "找不到臉時不進行追蹤"));
-            if (fullBody)
-            {
-                GuiControls.Hint(Loc.T(
-                    "Turned off while full body tracking (MediaPipe) is on. Your previous setting returns when you turn it off.",
-                    "全身トラッキング（MediaPipe）が ON のあいだは使えません。OFF にすると、それまでの設定に戻ります。",
-                    "전신 트래킹(MediaPipe)이 켜져 있는 동안에는 사용할 수 없습니다. 끄면 이전 설정으로 돌아갑니다.",
-                    "全身追踪（MediaPipe）开启期间无法使用。关闭后会恢复原来的设置。",
-                    "全身追蹤（MediaPipe）開啟期間無法使用。關閉後會恢復原來的設定。"));
-            }
-            else
-            {
-                GuiControls.Hint(Loc.T(
-                    "While this is on, the head, tracked gaze, expressions, hands and body all return to rest when your face is not in frame. Look at camera keeps working. The camera stays on, and tracking resumes when your face returns. Off by default.",
-                    "ON の間は、顔が映っていないとき、頭・トラッキングの視線・表情・手・体をすべて止めて待機の姿勢に戻します。カメラ目線は続きます。カメラは起動したままなので、顔が戻ると再開します。既定は OFF です。",
-                    "켜져 있는 동안 얼굴이 화면에 없으면 머리·트래킹 시선·표정·손·몸을 모두 멈추고 대기 자세로 되돌립니다. 카메라 시선은 계속됩니다. 카메라는 켜 둔 채로 얼굴이 돌아오면 다시 시작합니다. 기본값은 꺼짐입니다.",
-                    "开启后，画面中没有脸时，头部、追踪的视线、表情、手和身体都会停止并回到待机姿势。看向镜头会继续。摄像头保持开启，脸回来后会继续追踪。默认关闭。",
-                    "開啟後，畫面中沒有臉時，頭部、追蹤的視線、表情、手和身體都會停止並回到待機姿勢。看向鏡頭會繼續。攝影機保持開啟，臉回來後會繼續追蹤。預設關閉。"));
-            }
+            GuiControls.Hint(Loc.T(
+                "While this is on, the head, tracked gaze, expressions, hands and body all return to rest when your face is not in frame. Look at camera keeps working. The camera stays on, and tracking resumes when your face returns. Off by default.",
+                "ON の間は、顔が映っていないとき、頭・トラッキングの視線・表情・手・体をすべて止めて待機の姿勢に戻します。カメラ目線は続きます。カメラは起動したままなので、顔が戻ると再開します。既定は OFF です。",
+                "켜져 있는 동안 얼굴이 화면에 없으면 머리·트래킹 시선·표정·손·몸을 모두 멈추고 대기 자세로 되돌립니다. 카메라 시선은 계속됩니다. 카메라는 켜 둔 채로 얼굴이 돌아오면 다시 시작합니다. 기본값은 꺼짐입니다.",
+                "开启后，画面中没有脸时，头部、追踪的视线、表情、手和身体都会停止并回到待机姿势。看向镜头会继续。摄像头保持开启，脸回来后会继续追踪。默认关闭。",
+                "開啟後，畫面中沒有臉時，頭部、追蹤的視線、表情、手和身體都會停止並回到待機姿勢。看向鏡頭會繼續。攝影機保持開啟，臉回來後會繼續追蹤。預設關閉。"));
 
             // 離席はパネル下部のボタンでも切り替える。止まっている理由を知らせる
             if (_settings.trackingAway)
@@ -252,7 +240,7 @@ namespace VRCast.UI
                     "正在离开。再按一次面板底部的「离开」或其快捷键即可恢复。",
                     "正在離席。再按一次面板底部的「離席」或其快捷鍵即可恢復。"));
             }
-            else if (!fullBody && _settings.trackingStopWithoutFace && (_tracker == null || !_tracker.TryGetFrame(out _)))
+            else if (_settings.trackingStopWithoutFace && (_tracker == null || !_tracker.TryGetFrame(out _)))
             {
                 GuiControls.Hint(Loc.T(
                     "No face is in frame, so tracking is paused.",
@@ -341,11 +329,6 @@ namespace VRCast.UI
                 "电脑负载为本机 CPU 负载的参考（MediaPipe 在节能模式、OpenSeeFace 在低负载模式下会降低）",
                 "電腦負載為本機 CPU 負載的參考（MediaPipe 在節能模式、OpenSeeFace 在低負載模式下會降低）"));
 
-            // 全身トラッキングは入力元のすぐ下（MediaPipe の体を使うときだけ。一覧から離れないように）
-            if (TrackingSourceInfo.HasArms(_settings.trackingSource))
-            {
-                DrawMediaPipeBody();
-            }
         }
 
         private bool SourceNotesFit(string[] labels)
@@ -596,68 +579,6 @@ namespace VRCast.UI
                 DrawFingertipIdle();
                 DrawArmMatch();
                 DrawTorso();
-            }
-        }
-
-        private void DrawMediaPipeBody()
-        {
-            GUILayout.BeginHorizontal();
-            _settings.trackingLegs = GUILayout.Toggle(
-                _settings.trackingLegs,
-                Loc.T("Full body tracking (MediaPipe)", "全身トラッキング（MediaPipe）", "전신 트래킹 (MediaPipe)",
-                    "全身追踪（MediaPipe）", "全身追蹤（MediaPipe）"),
-                GUILayout.ExpandWidth(false));
-            UiTheme theme = UiTheme.Current;
-            GUILayout.Label(
-                Loc.T("Experimental, not recommended", "試験的・非推奨", "실험적 · 비권장", "试验性 · 不推荐", "試驗性 · 不推薦"),
-                theme != null ? theme.ErrorText : GUI.skin.label,
-                GUILayout.ExpandWidth(false));
-            GUILayout.FlexibleSpace();
-            GUILayout.EndHorizontal();
-            GuiControls.Hint(Loc.T(
-                "Bends the hips and legs to match your pose when your whole body is in frame. The foot follows the heel and toes when both are visible. A face close-up or a desk leaves the legs in the idle pose. Off by default.",
-                "全身がカメラに映っているとき、腰の向きと脚の曲げを合わせます。かかとと足先が映っていれば足の向きも合わせます。顔のアップや机に座って足が映らないときは待機ポーズのままです。既定は OFF。",
-                "전신이 카메라에 보일 때 허리 방향과 다리 굽힘을 맞춥니다. 발뒤꿈치와 발끝이 보이면 발의 방향도 맞춥니다. 얼굴 클로즈업이나 책상에 앉아 발이 안 보이면 대기 포즈 그대로입니다. 기본은 꺼짐.",
-                "全身进入画面时，让腰的朝向和腿的弯曲跟上姿势。脚跟和脚尖都可见时，脚的朝向也会跟上。脸部特写或坐在桌前看不到脚时，腿保持待机姿势。默认关闭。",
-                "全身進入畫面時，讓腰的朝向和腿的彎曲跟上姿勢。腳跟和腳尖都可見時，腳的朝向也會跟上。臉部特寫或坐在桌前看不到腳時，腿保持待機姿勢。預設關閉。"));
-
-            if (!_settings.trackingLegs)
-            {
-                return;
-            }
-
-            // 映像上の位置で腰を動かす。既定はその場に固定
-            _settings.trackingLegsWalk = GUILayout.Toggle(
-                _settings.trackingLegsWalk,
-                Loc.T("Walk around the room (not fixed)", "部屋を歩き回る（固定しない）", "방 안을 걸어 다니기 (고정 안 함)",
-                    "在房间里走动（不固定）", "在房間裡走動（不固定）"));
-            GuiControls.Hint(Loc.T(
-                "Moves the avatar with where you stand in the camera view. The first position is the start. Reset Head sets the start again. Off by default.",
-                "カメラに映った位置に合わせてアバターも動きます。最初に映った場所が開始位置です。顔の向きのリセットで開始位置も取り直します。既定は OFF。",
-                "카메라에 보이는 위치에 맞춰 아바타도 움직입니다. 처음 보인 곳이 시작 위치입니다. 얼굴 방향 초기화로 시작 위치도 다시 잡습니다. 기본은 꺼짐.",
-                "虚拟形象会跟着你在画面中的位置移动。第一次出现的位置是起点。重置头部朝向时也会重设起点。默认关闭。",
-                "虛擬形象會跟著你在畫面中的位置移動。第一次出現的位置是起點。重設頭部朝向時也會重設起點。預設關閉。"));
-
-            var driver = _avatar.Get<LegTrackingDriver>();
-            if (driver == null)
-            {
-                return;
-            }
-
-            if (!driver.IsAvailable)
-            {
-                GuiControls.Hint(Loc.T("Full body: not available for this avatar", "全身: このアバターでは使えません",
-                    "전신: 이 아바타에서는 사용할 수 없음", "全身：此虚拟形象不可用", "全身：此虛擬形象無法使用"));
-            }
-            else if (driver.IsTracking)
-            {
-                GuiControls.Hint(Loc.T("Full body: tracking", "全身: トラッキング中", "전신: 트래킹 중",
-                    "全身：追踪中", "全身：追蹤中"));
-            }
-            else
-            {
-                GuiControls.Hint(Loc.T("Full body: not visible (idle pose)", "全身: 映っていません（待機ポーズ）",
-                    "전신: 보이지 않음 (대기 포즈)", "全身：未拍到（待机姿势）", "全身：未拍到（待機姿勢）"));
             }
         }
 
@@ -1390,50 +1311,29 @@ namespace VRCast.UI
                 "当面部正确但手臂和上半身左右相反时开启（例如 iPhone 面部 + 摄像头手臂）。只交换身体（手臂、手、腿、肩部扭转/倾斜）；头部朝向和面部仍跟随镜像设置。",
                 "當臉部正確但手臂與上半身左右相反時開啟（例如 iPhone 臉部 + 網路攝影機手臂）。只交換身體（手臂、手、腿、肩部扭轉／傾斜）；頭部朝向與臉部仍跟隨鏡像設定。"));
 
-            // 頭の位置に合わせた体の動かし方。全身トラッキング中は腰と脚が別系統なので使わず、操作も止める
-            bool fullBody = LegTrackingDriver.BlocksOtherMotion(_settings);
+            // 頭の位置に合わせた体の動かし方
             string[] labels =
             {
                 Loc.T("Lean (feet fixed)", "傾ける（足は固定）", "기울이기 (발 고정)", "倾斜（脚部固定）", "傾斜（腳部固定）"),
                 Loc.T("Move (whole body)", "体ごと動かす", "몸 전체 움직이기", "整体移动", "整體移動"),
                 Loc.T("Lean + move", "傾ける + 体ごと", "기울이기 + 몸 전체", "倾斜 + 整体移动", "傾斜 + 整體移動"),
             };
-            bool gui = GUI.enabled;
-            if (fullBody)
-            {
-                GUI.enabled = false;
-            }
-
-            int motion = GuiControls.EnumSelector(
+            _settings.trackingBodyMotion = (BodyMotion)GuiControls.EnumSelector(
                 Loc.T("Body", "体の動き", "몸의 움직임", "身体动作", "身體動作"), labels, (int)_settings.trackingBodyMotion);
-            float lean = GuiControls.Slider(
+            _settings.trackingBodyLean = GuiControls.Slider(
                 Loc.T("Body strength", "体の動きの強さ", "몸 움직임 강도", "身体动作强度", "身體動作強度"),
                 _settings.trackingBodyLean, 0f, AppSettings.MaxTrackingBodyLean);
-            bool plantFeet = GUILayout.Toggle(
-                fullBody ? false : _settings.trackingPlantFeet,
+            _settings.trackingPlantFeet = GUILayout.Toggle(
+                _settings.trackingPlantFeet,
                 Loc.T("Full body (keep feet planted)", "全身モード（足を固定）", "전신 모드 (발 고정)", "全身模式（固定脚部）",
                     "全身模式（固定腳部）"));
-            GUI.enabled = gui;
-            if (!fullBody)
-            {
-                _settings.trackingBodyMotion = (BodyMotion)motion;
-                _settings.trackingBodyLean = lean;
-                _settings.trackingPlantFeet = plantFeet;
-            }
 
-            GuiControls.Hint(fullBody
-                ? Loc.T(
-                    "Turned off while full body tracking (MediaPipe) is on. Your previous settings return when you turn it off.",
-                    "全身トラッキング（MediaPipe）が ON のあいだは使えません。OFF にすると、それまでの設定に戻ります。",
-                    "전신 트래킹(MediaPipe)이 켜져 있는 동안에는 사용할 수 없습니다. 끄면 이전 설정으로 돌아갑니다.",
-                    "全身追踪（MediaPipe）开启期间无法使用。关闭后会恢复原来的设置。",
-                    "全身追蹤（MediaPipe）開啟期間無法使用。關閉後會恢復原來的設定。")
-                : Loc.T(
-                    "For showing the whole body. The hips follow the upper body's lean and movement while the feet stay on the floor and the knees bend.",
-                    "全身を映すとき向けです。足を床に付けたまま、腰も上半身の傾き・移動についていき、膝の曲げで吸収します。",
-                    "전신을 비출 때 사용합니다. 발을 바닥에 둔 채 허리도 상체의 기울기·이동을 따라가고 무릎을 굽혀 흡수합니다.",
-                    "适合显示全身时使用。脚保持贴地，腰部也跟随上半身的倾斜和移动，由膝盖弯曲吸收。",
-                    "適合顯示全身時使用。腳保持貼地，腰部也跟隨上半身的傾斜和移動，由膝蓋彎曲吸收。"));
+            GuiControls.Hint(Loc.T(
+                "For showing the whole body. The hips follow the upper body's lean and movement while the feet stay on the floor and the knees bend.",
+                "全身を映すとき向けです。足を床に付けたまま、腰も上半身の傾き・移動についていき、膝の曲げで吸収します。",
+                "전신을 비출 때 사용합니다. 발을 바닥에 둔 채 허리도 상체의 기울기·이동을 따라가고 무릎을 굽혀 흡수합니다.",
+                "适合显示全身时使用。脚保持贴地，腰部也跟随上半身的倾斜和移动，由膝盖弯曲吸收。",
+                "適合顯示全身時使用。腳保持貼地，腰部也跟隨上半身的傾斜和移動，由膝蓋彎曲吸收。"));
 
             _settings.trackingGaze = GuiControls.Slider(
                 Loc.T("Eye gaze", "視線の強さ", "시선 강도", "视线强度", "視線強度"),
@@ -1807,11 +1707,11 @@ namespace VRCast.UI
         }
 
         /// <summary>
-        /// 実験的な全身トラッキング。通常のトラッキングが OFF でも、取得と状態はここから行う。
+        /// 実験的な全身トラッキング。入力元のすぐ下。
         /// </summary>
         private void DrawExperimentalFbt()
         {
-            GuiControls.BeginCard(Loc.T(
+            GuiControls.SubHeading(Loc.T(
                 "Experimental full-body tracking", "実験的な全身トラッキング", "실험적 전신 트래킹",
                 "实验性全身追踪", "實驗性全身追蹤"));
             GuiControls.Hint(Loc.T(
@@ -1836,8 +1736,18 @@ namespace VRCast.UI
                     "라이선스를 확인했습니다", "已确认许可", "已確認授權"));
             DrawFbtLicenseLinks();
             DrawFbtPythonNotice();
-            GUI.enabled = _fbt != null && _fbtLicenseAccepted && !_fbt.IsInstalling;
-            if (GUILayout.Button(Loc.T("Download models", "モデルを取得", "모델 받기", "下载模型", "下載模型")))
+            // 取得は押してほしい操作なので、更新ボタンと同じ茶色にする。
+            // 取得中に無効化すると色が薄くなるため、色は残して連打だけ無視する
+            bool canDownload = _fbt != null && _fbtLicenseAccepted;
+            UiTheme theme = UiTheme.Current;
+            GUI.enabled = canDownload;
+            if (GUILayout.Button(
+                    Loc.T("Download models", "モデルを取得", "모델 받기", "下载模型", "下載模型"),
+                    theme != null ? theme.AccentButton : GUI.skin.button,
+                    GuiControls.Shrinkable,
+                    GUILayout.ExpandWidth(true))
+                && canDownload
+                && !_fbt.IsInstalling)
             {
                 _fbt.BeginInstall();
             }
@@ -1845,7 +1755,6 @@ namespace VRCast.UI
             GUI.enabled = true;
             if (_fbt == null)
             {
-                GuiControls.EndCard();
                 return;
             }
 
@@ -1913,8 +1822,6 @@ namespace VRCast.UI
             {
                 GUILayout.Label(_fbt.Preview, GUILayout.Height(180f));
             }
-
-            GuiControls.EndCard();
         }
 
         private void DrawFbtCamera()

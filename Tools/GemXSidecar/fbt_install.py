@@ -18,6 +18,25 @@ import urllib.request
 import zipfile
 from pathlib import Path
 
+
+def configure_stdio():
+    """Windows のパイプは cp932 になる。VRCast は UTF-8 で読むので、進捗の日本語を合わせる。"""
+    # 子の pip ややり直した Python も、起動時から UTF-8 で書く
+    os.environ["PYTHONIOENCODING"] = "utf-8"
+    os.environ["PYTHONUTF8"] = "1"
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            # このプロセスのパイプも UTF-8 に変える（途中の文字は置き換える）
+            reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
+            continue
+
+
+configure_stdio()
+
 # 取得先の説明（確認画面と同じ名前を、保存先の NOTICE にも残す）
 NOTICE = """\
 VRCast does not redistribute these files. They were downloaded by the user
@@ -301,6 +320,9 @@ def relaunch_if_needed():
     env = os.environ.copy()
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    # やり直した版が 3.12 でも、進捗は UTF-8 のまま親へ渡す
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
     completed_code = run_attached([str(python), *sys.argv], env)
     return completed_code
 
@@ -485,7 +507,8 @@ def stream_command(command, cwd=None):
     env = os.environ.copy()
     env["PYTHONUNBUFFERED"] = "1"
     env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
-    env["PIP_PROGRESS_BAR"] = "raw"
+    # 付属の pip 23.2 は raw を知らず、環境変数があるだけで終了コード 3 になる
+    env.pop("PIP_PROGRESS_BAR", None)
     try:
         process = subprocess.Popen(
             command,
@@ -501,10 +524,15 @@ def stream_command(command, cwd=None):
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     pending = ""
     latest = ""
+    plain = ""
     assert process.stdout is not None
 
     def take(piece):
-        nonlocal latest
+        nonlocal latest, plain
+        text = " ".join(piece.split())
+        if text:
+            # 失敗したときに、画面へ出さなかった行も理由として残す
+            plain = text if len(text) <= 180 else text[:177] + "..."
         detail = detail_from_output(piece)
         if not detail:
             return
@@ -534,7 +562,10 @@ def stream_command(command, cwd=None):
     if latest:
         progress(_state["index"], _state["count"], _state["name"], latest, force=True)
     if code != 0:
-        log("WARN", f"command failed ({code})")
+        message = f"command failed ({code})"
+        if plain:
+            message += ": " + plain
+        log("WARN", message)
     return code
 
 
@@ -545,9 +576,42 @@ def run_checked(command, cwd=None):
         raise subprocess.CalledProcessError(code, command)
 
 
+# この python が pip の raw 進捗を知っているか。更新の前後で捨てる
+_raw_progress = {}
+
+
+def pip_reports_raw_progress(python):
+    """--progress-bar raw を使える pip か。付属の 23.2 は on と off だけ。"""
+    key = os.path.normcase(str(python))
+    cached = _raw_progress.get(key)
+    if cached is not None:
+        return cached
+    env = os.environ.copy()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env.pop("PIP_PROGRESS_BAR", None)
+    try:
+        output = subprocess.check_output(
+            [str(python), "-m", "pip", "install", "--help"],
+            env=env,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except (OSError, subprocess.CalledProcessError):
+        output = ""
+    # 説明の近くに raw があるときだけ付ける。無い pip に渡すと取得が止まる
+    supported = re.search(r"--progress-bar\b[\s\S]{0,240}\braw\b", output) is not None
+    _raw_progress[key] = supported
+    return supported
+
+
 def pip_command(python, *args):
-    """割合が行で出る pip。コンソールが無くても Progress 行を出す。"""
-    return [str(python), "-m", "pip", *args, "--progress-bar", "raw"]
+    """割合が行で出る pip。古い pip には raw を渡さない。"""
+    command = [str(python), "-m", "pip", *args]
+    if pip_reports_raw_progress(python):
+        command.extend(["--progress-bar", "raw"])
+    return command
 
 
 def extract_onnx(archive_path, destination):
@@ -614,6 +678,8 @@ def ensure_environment(root):
         raise RuntimeError("python_unsupported")
     progress(index, count, "pip を更新しています", force=True)
     run_checked(pip_command(python, "install", "--upgrade", "pip"))
+    # 更新後の pip は raw を知っているので、次の取得から割合を出す
+    _raw_progress.pop(os.path.normcase(str(python)), None)
     # カメラは PyTorch が無くても開く。先に入れて、取得が途中で止まってもプレビューは動くようにする
     progress(index, count, "カメラ用のパッケージを入れています", force=True)
     run_checked(pip_command(python, "install", "opencv-python>=4.8,<5", "pygrabber>=0.2"))

@@ -356,7 +356,11 @@ def main():
         except Exception as error:  # noqa: BLE001 - 取得の失敗は本体を落とさず終了コードで返す
             log("ERROR", f"install_failed: {error}")
             return 4
-    return run_camera(args)
+    try:
+        return run_camera(args)
+    except Exception as error:  # noqa: BLE001 - カメラの失敗は本体を落とさず終了コードで返す
+        log("ERROR", f"camera_failed: {error}")
+        return 1
 
 
 if __name__ == "__main__":

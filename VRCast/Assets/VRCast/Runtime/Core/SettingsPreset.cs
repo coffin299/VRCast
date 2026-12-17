@@ -205,7 +205,7 @@ namespace VRCast.Core
                 nameof(AppSettings.trackingBodyMotion), nameof(AppSettings.trackingGaze), nameof(AppSettings.trackingBlink),
                 nameof(AppSettings.trackingEyeOpenOffset), nameof(AppSettings.trackingBlinkSync),
                 nameof(AppSettings.trackingSmoothing),
-                nameof(AppSettings.trackingHands), nameof(AppSettings.trackingLegs), nameof(AppSettings.trackingLegsWalk),
+                nameof(AppSettings.trackingHands),
                 nameof(AppSettings.trackingArmMatchAvatar),
                 nameof(AppSettings.trackingKeepHandsInFront), nameof(AppSettings.trackingIdleWithoutFingertips),
                 nameof(AppSettings.trackingTorso),

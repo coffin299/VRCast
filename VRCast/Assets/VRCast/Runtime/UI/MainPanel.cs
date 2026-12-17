@@ -389,11 +389,10 @@ namespace VRCast.UI
             }
 
             bool suspend = !broadcasting || _settings.trackingAway;
-            // 実験的 FBT のあいだは腕・脚・VMC の全身を止め、FBT を切ったときにその停止を戻す
+            // 実験的 FBT のあいだは腕と VMC の全身を止め、FBT を切ったときにその停止を戻す
             bool fbt = _settings.experimentalFbtEnabled;
-            // 全身トラッキング中は顔が無くても止めない（離席と配信外の停止はそのまま）
-            bool hold = _settings.ShouldSuspendTracking(broadcasting, HasFreshFace()) && !suspend
-                && !LegTrackingDriver.BlocksOtherMotion(_settings) && !fbt;
+            // 実験的 FBT のあいだは顔が無くても止めない（離席と配信外の停止はそのまま）
+            bool hold = _settings.ShouldSuspendTracking(broadcasting, HasFreshFace()) && !suspend && !fbt;
             bool writeSuspend = suspend || _suspendHeld || fbt || _fbtHeld;
             bool writeHold = hold || _holdInputHeld;
             if (!writeSuspend && !writeHold)
@@ -413,21 +412,15 @@ namespace VRCast.UI
             {
                 FaceTrackingDriver face = instance.GetComponent<FaceTrackingDriver>();
                 HandTrackingDriver hands = instance.GetComponent<HandTrackingDriver>();
-                LegTrackingDriver legs = instance.GetComponent<LegTrackingDriver>();
                 FullBodyTrackingDriver body = instance.GetComponent<FullBodyTrackingDriver>();
                 if (writeSuspend)
                 {
-                    SetSuspended(face, hands, legs, body, suspend);
+                    SetSuspended(face, hands, body, suspend);
                     // 顔のまばたきは残し、体を書く側だけ実験的 FBT と重ならないように止める
                     bool others = suspend || fbt;
                     if (hands != null)
                     {
                         hands.Suspended = others;
-                    }
-
-                    if (legs != null)
-                    {
-                        legs.Suspended = others;
                     }
 
                     if (body != null)
@@ -444,7 +437,7 @@ namespace VRCast.UI
 
                 if (writeHold)
                 {
-                    SetHoldInput(face, hands, legs, body, hold);
+                    SetHoldInput(face, hands, body, hold);
                 }
             }
 
@@ -461,8 +454,7 @@ namespace VRCast.UI
         }
 
         private static void SetSuspended(
-            FaceTrackingDriver face, HandTrackingDriver hands, LegTrackingDriver legs, FullBodyTrackingDriver body,
-            bool suspend)
+            FaceTrackingDriver face, HandTrackingDriver hands, FullBodyTrackingDriver body, bool suspend)
         {
             if (face != null)
             {
@@ -474,11 +466,6 @@ namespace VRCast.UI
                 hands.Suspended = suspend;
             }
 
-            if (legs != null)
-            {
-                legs.Suspended = suspend;
-            }
-
             if (body != null)
             {
                 body.Suspended = suspend;
@@ -486,8 +473,7 @@ namespace VRCast.UI
         }
 
         private static void SetHoldInput(
-            FaceTrackingDriver face, HandTrackingDriver hands, LegTrackingDriver legs, FullBodyTrackingDriver body,
-            bool hold)
+            FaceTrackingDriver face, HandTrackingDriver hands, FullBodyTrackingDriver body, bool hold)
         {
             if (face != null)
             {
@@ -497,11 +483,6 @@ namespace VRCast.UI
             if (hands != null)
             {
                 hands.HoldInput = hold;
-            }
-
-            if (legs != null)
-            {
-                legs.HoldInput = hold;
             }
 
             if (body != null)
