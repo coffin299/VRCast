@@ -3,6 +3,8 @@
 motion-video の動画ファイル入力は呼ばない。時間窓を直接渡せない間は pose のままにする。
 """
 
+import time
+
 import numpy as np
 
 # 制御点と指。SOMA の関節名は実行時の名前と完全一致したときだけ役割を付ける。
@@ -135,11 +137,15 @@ class PoseEngine:
         self._detector = None
         self._names = None
         self._roles = None
+        self._last_hand_timestamp = 0
         self.error = None
 
     def load(self):
-        """Body Pose と、あれば Hand Pose を読み込む。失敗理由は error に残す。"""
+        """Body Pose と軽量な MediaPipe Hand Landmarker を読み込む。"""
         import torch
+        import mediapipe as mp
+        from mediapipe.tasks import python as mp_python
+        from mediapipe.tasks.python import vision as mp_vision
         from gem.inference.pose import load_predictor
 
         # CUDA が無ければ CPU と分かるようにする（動作した数値は測ってから出す）
@@ -159,15 +165,22 @@ class PoseEngine:
             self.error = "skeleton_mismatch"
         from gem.common.detectors import YOLOXONNX
         self._detector = YOLOXONNX(str(weights / "yolox_humanart.onnx"), device="cpu")
-        hand_path = weights / "egohand_s060000.ckpt"
-        if hand_path.exists() and (soma / "SOMAHand.npz").exists():
-            self._hand, _hand_release = load_predictor(
-                str(hand_path),
-                task="hand",
-                release="hand",
-                soma_assets=str(soma),
-                device=self.device,
+        hand_path = self.model_root / "models" / "hand_landmarker.task"
+        if hand_path.exists():
+            self._mp = mp
+            self._hand = mp_vision.HandLandmarker.create_from_options(
+                mp_vision.HandLandmarkerOptions(
+                    base_options=mp_python.BaseOptions(model_asset_path=str(hand_path)),
+                    running_mode=mp_vision.RunningMode.VIDEO,
+                    num_hands=2,
+                    min_hand_detection_confidence=0.5,
+                    min_hand_presence_confidence=0.4,
+                    min_tracking_confidence=0.5,
+                )
             )
+        else:
+            self._mp = None
+            self.error = self.error or "hand_model_missing"
         # 公式の motion-video は動画ファイル向けなので、ライブでは使わない
         self.motion = "unavailable_streaming"
         return self.error is None
@@ -202,10 +215,104 @@ class PoseEngine:
         prediction = self._body.predict(rgb, box, camera)
         joints, overlay, skeleton_ok = self._pack(prediction, "tracked", bind_names=True)
         if self._hand is not None:
-            hand_joints, hand_overlay = self._hands(rgb, camera, joints)
+            hand_joints = self._hands(rgb, joints)
             joints.extend(hand_joints)
-            overlay.extend(hand_overlay)
         return joints, skeleton_ok and self.error != "skeleton_mismatch", overlay
+
+    def _hands(self, rgb, body_joints):
+        """MediaPipe の 21 点から、指の曲げとスケルトン表示用の点を作る。"""
+        self._last_hand_timestamp = max(self._last_hand_timestamp + 1, int(time.monotonic() * 1000))
+        image = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb))
+        result = self._hand.detect_for_video(image, self._last_hand_timestamp)
+        if not result.hand_world_landmarks:
+            return []
+
+        height, width = rgb.shape[:2]
+        body_wrists = {}
+        for joint in body_joints:
+            if joint["role"] in ("left_hand", "right_hand"):
+                pixel = joint.get("pixel", [0.0, 0.0])
+                body_wrists[joint["role"]] = (joint, np.asarray(pixel, dtype=np.float32))
+
+        hand_pixels = []
+        for landmarks in result.hand_landmarks:
+            wrist = landmarks[0]
+            hand_pixels.append(np.asarray([wrist.x * width, wrist.y * height], dtype=np.float32))
+        sides = self._assign_hand_sides(result, hand_pixels, body_wrists)
+        output = []
+        fingers = {
+            "thumb": (1, 2, 3, 4),
+            "index": (5, 6, 7, 8),
+            "middle": (9, 10, 11, 12),
+            "ring": (13, 14, 15, 16),
+            "little": (17, 18, 19, 20),
+        }
+        for index, side in enumerate(sides):
+            if side not in ("left", "right") or index >= len(result.hand_world_landmarks):
+                continue
+            landmarks = result.hand_world_landmarks[index]
+            if len(landmarks) < 21:
+                continue
+            wrist_joint = body_wrists.get(side + "_hand", (None, None))[0]
+            wrist_position = np.asarray(wrist_joint["position"], dtype=np.float32) if wrist_joint else np.zeros(3)
+            values = np.asarray([[point.x, point.y, point.z] for point in landmarks], dtype=np.float32)
+            for finger, (base, middle, distal, tip) in fingers.items():
+                roles = ("proximal", "intermediate", "distal")
+                joints = (base, middle, distal)
+                previous = (0, base, middle)
+                following = (middle, distal, tip)
+                for role, point_index, before, after in zip(roles, joints, previous, following):
+                    bend = self._bend_quaternion(values[before], values[point_index], values[after])
+                    output.append(self._hand_joint(
+                        f"{side}_{finger}_{role}", values[point_index], values[0], wrist_position, bend))
+                output.append(self._hand_joint(
+                    f"{side}_{finger}_tip", values[tip], values[0], wrist_position, [0.0, 0.0, 0.0, 1.0]))
+        return output
+
+    @staticmethod
+    def _assign_hand_sides(result, hand_pixels, body_wrists):
+        """両手首があれば距離で左右を決め、無ければ MediaPipe のラベルを使う。"""
+        count = len(hand_pixels)
+        if count >= 2 and "left_hand" in body_wrists and "right_hand" in body_wrists:
+            left = body_wrists["left_hand"][1]
+            right = body_wrists["right_hand"][1]
+            straight = np.linalg.norm(hand_pixels[0] - left) + np.linalg.norm(hand_pixels[1] - right)
+            crossed = np.linalg.norm(hand_pixels[0] - right) + np.linalg.norm(hand_pixels[1] - left)
+            return ["left", "right"] if straight <= crossed else ["right", "left"]
+        if count == 1 and "left_hand" in body_wrists and "right_hand" in body_wrists:
+            left = np.linalg.norm(hand_pixels[0] - body_wrists["left_hand"][1])
+            right = np.linalg.norm(hand_pixels[0] - body_wrists["right_hand"][1])
+            return ["left" if left <= right else "right"]
+        sides = []
+        for categories in result.handedness:
+            label = categories[0].category_name.lower() if categories else ""
+            sides.append(label if label in ("left", "right") else "")
+        return sides
+
+    @staticmethod
+    def _bend_quaternion(previous, current, following):
+        """隣接する指の点から曲げ角を見積もる。真っすぐなら identity。"""
+        toward_previous = previous - current
+        toward_next = following - current
+        a = toward_previous / max(float(np.linalg.norm(toward_previous)), 1e-6)
+        b = toward_next / max(float(np.linalg.norm(toward_next)), 1e-6)
+        angle = float(np.degrees(np.arccos(np.clip(np.dot(a, b), -1.0, 1.0))))
+        bend = np.radians(min(120.0, max(0.0, 180.0 - angle)))
+        return [float(np.sin(bend * 0.5)), 0.0, 0.0, float(np.cos(bend * 0.5))]
+
+    @staticmethod
+    def _hand_joint(role, point, wrist, wrist_position, rotation):
+        """MediaPipe の手首相対座標を GEM のカメラ座標へ寄せる。"""
+        position = wrist_position + (point - wrist)
+        return {
+            "name": role,
+            "role": role,
+            "position": [float(value) for value in position],
+            "rotation": rotation,
+            "confidence": 1.0,
+            "tracking_state": "tracked",
+            "pixel": [0.0, 0.0],
+        }
 
     def _pack(self, prediction, state, bind_names):
         """カメラ座標の位置とローカル回転を JSON 向けの辞書にする。"""
@@ -262,39 +369,3 @@ class PoseEngine:
         for matrix in body.reshape(-1, 3, 3):
             rotations.append(matrix_to_quaternion(matrix))
         return rotations
-
-    def _hands(self, rgb, camera, body_joints):
-        """体の手首の画像位置から手の矩形を作り、左右を別々に推論する。"""
-        joints = []
-        overlay = []
-        height, width = rgb.shape[:2]
-        for role, right in (("left_hand", False), ("right_hand", True)):
-            pixel = next((item["pixel"] for item in body_joints if item["role"] == role), None)
-            if pixel is None:
-                continue
-            size = float(max(width, height) * 0.25)
-            box = np.array([[pixel[0], pixel[1], size]], dtype=np.float32)
-            try:
-                prediction = self._hand.predict(rgb, box, camera, right_hand=np.array([right]))
-            except TypeError:
-                prediction = self._hand.predict(rgb, box, camera)
-            hand_names = self._joint_names(self._hand)
-            packed, hand_overlay, _ok = self._pack(prediction, "tracked", bind_names=False)
-            names = hand_names if hand_names is not None and len(hand_names) == len(packed) else None
-            roles = assign_roles(names) if names is not None else {}
-            prefix = "right" if right else "left"
-            for index, joint in enumerate(packed):
-                candidate = roles.get(index, "")
-                # 反対の手の役割は捨て、こちら側の指だけ残す
-                if candidate.startswith(prefix + "_") and "hand" not in candidate and "arm" not in candidate:
-                    joint["role"] = candidate
-                    joint["name"] = names[index]
-                    joint["tracking_state"] = "tracked"
-                else:
-                    joint["role"] = ""
-                    joint["tracking_state"] = "unknown"
-            joints.extend(packed)
-            for joint in packed:
-                if joint["role"]:
-                    overlay.append((joint["pixel"][0], joint["pixel"][1], joint["confidence"], joint["role"]))
-        return joints, overlay

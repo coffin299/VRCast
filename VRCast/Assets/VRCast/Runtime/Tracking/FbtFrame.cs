@@ -112,5 +112,13 @@ namespace VRCast.Tracking
             frame = _latest;
             return frame != null;
         }
+
+        /// <summary>
+        /// Sidecar を起動し直す前に前プロセスの番号・姿勢を捨てる。
+        /// </summary>
+        public void Clear()
+        {
+            _latest = null;
+        }
     }
 }

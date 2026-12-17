@@ -12,16 +12,16 @@ namespace VRCast.Tracking
     public sealed class FbtOscSender : IDisposable
     {
         // 公式のスロット。1 腰、2 胸、3 左足、4 右足、5 左膝、6 右膝、7 左肘、8 右肘。
-        public static readonly (int Slot, HumanBodyBones Bone)[] Slots =
+        public static readonly (int Slot, string Role)[] Slots =
         {
-            (1, HumanBodyBones.Hips),
-            (2, HumanBodyBones.Chest),
-            (3, HumanBodyBones.LeftFoot),
-            (4, HumanBodyBones.RightFoot),
-            (5, HumanBodyBones.LeftLowerLeg),
-            (6, HumanBodyBones.RightLowerLeg),
-            (7, HumanBodyBones.LeftLowerArm),
-            (8, HumanBodyBones.RightLowerArm),
+            (1, "hips"),
+            (2, "chest"),
+            (3, "left_foot"),
+            (4, "right_foot"),
+            (5, "left_lower_leg"),
+            (6, "right_lower_leg"),
+            (7, "left_lower_arm"),
+            (8, "right_lower_arm"),
         };
 
         private UdpClient _client;
@@ -45,40 +45,50 @@ namespace VRCast.Tracking
         }
 
         /// <summary>
-        /// 8 点の今のワールド姿勢を送る。ボーンが無いスロットは飛ばす。
+        /// アバターを使わず、受信した生の骨格から 8 点を送る。
         /// </summary>
-        public void SendBody(Transform[] bones)
+        public void SendBody(FbtFrame frame, AppSettings settings)
         {
-            if (_client == null || bones == null)
+            if (_client == null || frame?.Joints == null || settings == null)
             {
                 return;
             }
 
-            foreach ((int slot, HumanBodyBones bone) in Slots)
+            if (!TryGet(frame, "hips", out FbtJoint hips) || !hips.Tracked)
             {
-                Transform transform = bones[(int)bone];
-                if (transform == null)
+                return;
+            }
+
+            float scale = settings.experimentalFbtCalibrated
+                ? Mathf.Max(0.25f, settings.experimentalFbtScale)
+                : 1f;
+            Quaternion yaw = Quaternion.Euler(0f, -settings.experimentalFbtYaw, 0f);
+            Vector3 hipAnchor = Vector3.up * (settings.experimentalFbtUserHeight * 0.55f);
+            foreach ((int slot, string role) in Slots)
+            {
+                if (!TryGet(frame, role, out FbtJoint joint) || !joint.Tracked)
                 {
                     continue;
                 }
 
-                // ローカル回転ではなく、アバターへ書いたあとのワールド値を送る
-                Send($"/tracking/trackers/{slot}/position", transform.position);
-                Send($"/tracking/trackers/{slot}/rotation", transform.rotation.eulerAngles);
+                Vector3 position = hipAnchor + yaw * (joint.Position - hips.Position) * scale;
+                Quaternion rotation = yaw * joint.Rotation;
+                Send($"/tracking/trackers/{slot}/position", position);
+                Send($"/tracking/trackers/{slot}/rotation", rotation.eulerAngles);
             }
         }
 
         /// <summary>
         /// 頭の回転を 1 回だけ送り、VRChat のヨー合わせに使う。9 個目のトラッカーにはしない。
         /// </summary>
-        public void SendHeadAlignment(Transform head)
+        public void SendHeadAlignment(FbtFrame frame)
         {
-            if (_client == null || head == null)
+            if (_client == null || !TryGet(frame, "head", out FbtJoint head) || !head.Tracked)
             {
                 return;
             }
 
-            Send("/tracking/trackers/head/rotation", head.rotation.eulerAngles);
+            Send("/tracking/trackers/head/rotation", head.Rotation.eulerAngles);
         }
 
         /// <summary>
@@ -110,6 +120,24 @@ namespace VRCast.Tracking
         {
             byte[] packet = Message(address, value);
             _client.Send(packet, packet.Length, _host, _port);
+        }
+
+        private static bool TryGet(FbtFrame frame, string role, out FbtJoint joint)
+        {
+            if (frame?.Joints != null)
+            {
+                foreach (FbtJoint candidate in frame.Joints)
+                {
+                    if (candidate.Role == role)
+                    {
+                        joint = candidate;
+                        return true;
+                    }
+                }
+            }
+
+            joint = default;
+            return false;
         }
 
         private static byte[] Pad(byte[] source)

@@ -63,6 +63,7 @@ namespace VRCast.Tracking
         private UnityEngine.Camera _camera;
         private IFaceTrackingProvider _face;
         private IBodyTrackingProvider _body;
+        private FbtSidecarProcess _fbt;
         private AppSettings _settings;
         private Material _material;
         private Transform _avatarRoot;
@@ -134,6 +135,11 @@ namespace VRCast.Tracking
                 : 1f;
         }
 
+        public void SetFbtSource(FbtSidecarProcess source)
+        {
+            _fbt = source;
+        }
+
         /// <summary>
         /// 受信中の両肩から求めた上半身のひねり・傾き（度、傾き補正後。専用キャリブ未使用なら生の角度）。
         /// 両肩が映っていなければ false。
@@ -154,7 +160,8 @@ namespace VRCast.Tracking
             }
 
             // 表示の切り替わり時だけカメラの描画対象を差し替える（表示中は何も映さず線だけ描く）
-            bool show = Visible && _settings.trackingEnabled;
+            bool rawFbt = _settings.experimentalFbtEnabled && _settings.experimentalFbtOscEnabled;
+            bool show = rawFbt || (Visible && _settings.trackingEnabled);
             if (show == _showing)
             {
                 return;
@@ -233,6 +240,13 @@ namespace VRCast.Tracking
 
         private void DrawFrame()
         {
+            if (_settings.experimentalFbtEnabled && _settings.experimentalFbtOscEnabled
+                && _fbt != null && _fbt.TryGetFrame(out FbtFrame fbtFrame))
+            {
+                DrawFbtFrame(fbtFrame);
+                return;
+            }
+
             // 腕・手（受信中のみ）
             bool hasBody = _body.TryGetBody(out BodyTrackingFrame body);
             bool hasLeft = hasBody && HasPose(body.Left);
@@ -265,6 +279,91 @@ namespace VRCast.Tracking
             {
                 DrawHead(face, neck);
             }
+        }
+
+        private void DrawFbtFrame(FbtFrame frame)
+        {
+            if (frame?.Joints == null)
+            {
+                return;
+            }
+
+            bool hasHips = TryFbtJoint(frame, "hips", out FbtJoint hips) && hips.Tracked;
+            Vector3 hipsPosition = hasHips ? hips.Position : Vector3.zero;
+            DrawFbtLink(frame, hipsPosition, hasHips, "hips", "spine", CenterColor);
+            DrawFbtLink(frame, hipsPosition, hasHips, "spine", "chest", CenterColor);
+            DrawFbtLink(frame, hipsPosition, hasHips, "chest", "upper_chest", CenterColor);
+            DrawFbtLink(frame, hipsPosition, hasHips, "upper_chest", "neck", CenterColor);
+            DrawFbtLink(frame, hipsPosition, hasHips, "neck", "head", CenterColor);
+            DrawFbtLink(frame, hipsPosition, hasHips, "upper_chest", "left_shoulder", LeftColor);
+            DrawFbtLink(frame, hipsPosition, hasHips, "upper_chest", "right_shoulder", RightColor);
+            DrawFbtLink(frame, hipsPosition, hasHips, "left_shoulder", "left_upper_arm", LeftColor);
+            DrawFbtLink(frame, hipsPosition, hasHips, "left_upper_arm", "left_lower_arm", LeftColor);
+            DrawFbtLink(frame, hipsPosition, hasHips, "left_lower_arm", "left_hand", LeftColor);
+            DrawFbtLink(frame, hipsPosition, hasHips, "right_shoulder", "right_upper_arm", RightColor);
+            DrawFbtLink(frame, hipsPosition, hasHips, "right_upper_arm", "right_lower_arm", RightColor);
+            DrawFbtLink(frame, hipsPosition, hasHips, "right_lower_arm", "right_hand", RightColor);
+            DrawFbtLink(frame, hipsPosition, hasHips, "hips", "left_upper_leg", LeftColor);
+            DrawFbtLink(frame, hipsPosition, hasHips, "left_upper_leg", "left_lower_leg", LeftColor);
+            DrawFbtLink(frame, hipsPosition, hasHips, "left_lower_leg", "left_foot", LeftColor);
+            DrawFbtLink(frame, hipsPosition, hasHips, "hips", "right_upper_leg", RightColor);
+            DrawFbtLink(frame, hipsPosition, hasHips, "right_upper_leg", "right_lower_leg", RightColor);
+            DrawFbtLink(frame, hipsPosition, hasHips, "right_lower_leg", "right_foot", RightColor);
+
+            DrawFbtFingers(frame, hipsPosition, hasHips, "left", LeftColor);
+            DrawFbtFingers(frame, hipsPosition, hasHips, "right", RightColor);
+        }
+
+        private void DrawFbtFingers(FbtFrame frame, Vector3 hips, bool hasHips, string side, Color color)
+        {
+            string[] fingers = { "thumb", "index", "middle", "ring", "little" };
+            foreach (string finger in fingers)
+            {
+                string prefix = side + "_" + finger;
+                DrawFbtLink(frame, hips, hasHips, side + "_hand", prefix + "_proximal", color, HandWidth);
+                DrawFbtLink(frame, hips, hasHips, prefix + "_proximal", prefix + "_intermediate", color, HandWidth);
+                DrawFbtLink(frame, hips, hasHips, prefix + "_intermediate", prefix + "_distal", color, HandWidth);
+                DrawFbtLink(frame, hips, hasHips, prefix + "_distal", prefix + "_tip", color, HandWidth);
+            }
+        }
+
+        private void DrawFbtLink(
+            FbtFrame frame, Vector3 hips, bool hasHips, string fromRole, string toRole, Color color, float width = ArmWidth)
+        {
+            if (!hasHips || !TryFbtJoint(frame, fromRole, out FbtJoint from) || !from.Tracked
+                || !TryFbtJoint(frame, toRole, out FbtJoint to) || !to.Tracked)
+            {
+                return;
+            }
+
+            Vector3 start = FbtToWorld(from.Position, hips);
+            Vector3 end = FbtToWorld(to.Position, hips);
+            Line(start, end, Scaled(width), color);
+            Joint(start, color);
+            Joint(end, color);
+        }
+
+        private Vector3 FbtToWorld(Vector3 position, Vector3 hips)
+        {
+            return _origin + _rotation * ((position - hips) * _scale);
+        }
+
+        private static bool TryFbtJoint(FbtFrame frame, string role, out FbtJoint joint)
+        {
+            if (frame?.Joints != null)
+            {
+                foreach (FbtJoint candidate in frame.Joints)
+                {
+                    if (candidate.Role == role)
+                    {
+                        joint = candidate;
+                        return true;
+                    }
+                }
+            }
+
+            joint = default;
+            return false;
         }
 
         private void DrawTorso(BodyTrackingFrame body, Vector3 neck)

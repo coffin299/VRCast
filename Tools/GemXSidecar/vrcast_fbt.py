@@ -1,6 +1,6 @@
 """実験的な全身トラッキングの Sidecar。
 
-カメラを 1 台開き、プレビューと（モデルがあるとき）GEM-X の姿勢を 127.0.0.1 へ送る。
+カメラを 1 台開き、（モデルがあるとき）GEM-X の姿勢を 127.0.0.1 へ送る。
 VRCast 本体が落ちてもこのプロセスは独立で、親が終了したら自分も終了する。
 """
 
@@ -23,7 +23,6 @@ def parse_arguments():
     parser.add_argument("-w", "--width", type=int, default=1920)
     parser.add_argument("--height", type=int, default=1080)
     parser.add_argument("--fps", type=int, default=30)
-    parser.add_argument("--preview-port", type=int, default=39740)
     parser.add_argument("--pose-port", type=int, default=39741)
     parser.add_argument("--parent-pid", type=int, default=0)
     parser.add_argument("--model-dir", default="")
@@ -86,12 +85,6 @@ class Latest:
                 return None
             return self.sequence, self.stamp_ns, self.frame.copy()
 
-    def changed(self, sequence):
-        """推論中に新しいフレームが来ていれば True。"""
-        with self._lock:
-            return self.sequence != sequence
-
-
 def status_line(fields):
     """状態を 1 行の JSON で出す。"""
     print("STATUS: " + json.dumps(fields), flush=True)
@@ -117,62 +110,8 @@ def capture_loop(capture, latest, stop, parent, lost):
         latest.put(frame)
 
 
-def preview_loop(port, latest_jpeg, stop):
-    """127.0.0.1 の 1 接続へ、最新 JPEG だけを長さ付きで送る。"""
-    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    server.bind(("127.0.0.1", port))
-    server.listen(1)
-    server.settimeout(0.5)
-    while not stop.is_set():
-        try:
-            connection, address = server.accept()
-        except socket.timeout:
-            continue
-        if address[0] != "127.0.0.1":
-            connection.close()
-            continue
-        connection.settimeout(0.5)
-        while not stop.is_set():
-            with latest_jpeg[0]:
-                payload = latest_jpeg[1]
-            if payload is None:
-                time.sleep(0.05)
-                continue
-            try:
-                connection.sendall(len(payload).to_bytes(4, "big") + payload)
-            except OSError:
-                break
-            time.sleep(0.05)
-        connection.close()
-    server.close()
-
-
-def draw_overlay(frame, points):
-    """プレビュー用のコピーに関節を描く。信頼度が低い点は暗い。"""
-    import cv2
-
-    image = frame.copy()
-    for x, y, confidence, _role in points:
-        color = (40, 220, 80) if confidence >= 0.5 else (40, 80, 220)
-        cv2.circle(image, (int(x), int(y)), 5, color, -1)
-    return image
-
-
-def encode_jpeg(frame):
-    """表示用に長辺 640 の JPEG にする。"""
-    import cv2
-
-    height, width = frame.shape[:2]
-    scale = 640.0 / max(width, height)
-    if scale < 1.0:
-        frame = cv2.resize(frame, (int(width * scale), int(height * scale)))
-    ok, encoded = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 70])
-    return encoded.tobytes() if ok else None
-
-
 def run_camera(args):
-    """カメラを開き、プレビューと姿勢を送る。"""
+    """カメラを開き、姿勢だけを送る。"""
     ensure_camera_packages()
     import cv2
 
@@ -193,14 +132,12 @@ def run_camera(args):
 
     stop = threading.Event()
     latest = Latest()
-    jpeg_lock = threading.Lock()
-    jpeg_box = [jpeg_lock, None]
-    points = []
-    points_lock = threading.Lock()
     lost = {"failed": False}
     threading.Thread(
         target=capture_loop, args=(capture, latest, stop, args.parent_pid, lost), daemon=True).start()
-    threading.Thread(target=preview_loop, args=(args.preview_port, jpeg_box, stop), daemon=True).start()
+
+    status_line(current_status(
+        args, reason, "none", "none", 0.0, 0.0, 0.0, "initializing"))
 
     engine = None
     device = "none"
@@ -248,31 +185,19 @@ def run_camera(args):
             seen = sequence
             read_count += 1
             joints = []
-            # 推論より先にプレビューを更新し、推定が遅くても映像が止まらないようにする
-            with points_lock:
-                drawn = draw_overlay(frame, points) if points else frame
-            encoded = encode_jpeg(drawn)
-            if encoded is not None:
-                with jpeg_lock:
-                    jpeg_box[1] = encoded
             if engine is not None:
                 started = time.perf_counter()
-                # 推論中に新しいフレームが来ても、終わった結果が古ければ送らない
                 try:
-                    joints, skeleton_ok, overlay_points = engine.infer(frame)
+                    joints, skeleton_ok, _overlay_points = engine.infer(frame)
                 except Exception as error:  # noqa: BLE001 - 1 フレームの失敗でプロセスは落とさない
                     joints = []
-                    overlay_points = []
                     reason = "infer_failed"
                     log("ERROR", f"infer_failed: {error}")
                 else:
                     reason = engine.error or "ready"
                 infer_ms = (time.perf_counter() - started) * 1000.0
                 infer_count += 1
-                if latest.changed(sequence):
-                    # 推論より新しいフレームがあるので、この結果では上書きしない
-                    joints = []
-                elif joints:
+                if joints:
                     frame_id += 1
                     payload = json.dumps({
                         "version": 1,
@@ -286,8 +211,6 @@ def run_camera(args):
                     }).encode("utf-8")
                     if len(payload) < 60000:
                         pose_socket.sendto(payload, ("127.0.0.1", args.pose_port))
-                with points_lock:
-                    points = overlay_points
             if now - window >= 1.0:
                 elapsed = now - window
                 input_fps = read_count / elapsed

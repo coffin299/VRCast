@@ -27,6 +27,11 @@ namespace VRCast.Avatars
         public event Action<LoadedAvatar> AvatarLoaded;
 
         /// <summary>
+        /// 表示中のアバターを解放したときに通知する。
+        /// </summary>
+        public event Action AvatarUnloaded;
+
+        /// <summary>
         /// このパスのアバターを、ファイルに入っていた配置のまま読むなら true（未設定なら足元を原点へ合わせる）。
         /// </summary>
         public Func<string, bool> UseLegacyOrigin { get; set; }
@@ -63,8 +68,13 @@ namespace VRCast.Avatars
         public void Unload()
         {
             // 表示中のアバターと bundle を解放
+            bool hadAvatar = Current != null;
             Current?.Dispose();
             Current = null;
+            if (hadAvatar)
+            {
+                AvatarUnloaded?.Invoke();
+            }
         }
 
         private IEnumerator LoadRoutine(string packagePath)

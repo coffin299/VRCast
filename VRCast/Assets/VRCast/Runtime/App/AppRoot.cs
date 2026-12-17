@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using UnityEngine;
 using VRCast.Animations;
 using VRCast.Audio;
@@ -37,6 +38,7 @@ namespace VRCast.App
         private string _cameraAvatarPath;
         private CameraPose _recordedPose;
         private AvatarLook _recordedLook;
+        private bool _rawFbtModeWasActive;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Create()
@@ -63,6 +65,7 @@ namespace VRCast.App
             // アバター管理
             _session = gameObject.AddComponent<AvatarSession>();
             _session.AvatarLoaded += OnAvatarLoaded;
+            _session.AvatarUnloaded += OnAvatarUnloaded;
 
             // カメラ操作（シーンにカメラが無ければ生成）
             UnityEngine.Camera mainCamera = UnityEngine.Camera.main;
@@ -120,6 +123,7 @@ namespace VRCast.App
             // 実験的 FBT（既定 OFF。ON のあいだだけカメラとモデルを使う）
             _fbt = gameObject.AddComponent<FbtSidecarProcess>();
             _fbt.Initialize(_settings);
+            _skeleton.SetFbtSource(_fbt);
 
             // ウィンドウへのファイルのドロップ（読み込みは操作パネルが行う）
             var fileDrop = gameObject.AddComponent<FileDropReceiver>();
@@ -165,13 +169,53 @@ namespace VRCast.App
             }
         }
 
+        private void Update()
+        {
+            if (_settings == null || _session == null)
+            {
+                return;
+            }
+
+            bool rawFbtMode = _settings.experimentalFbtEnabled && _settings.experimentalFbtOscEnabled;
+            if (rawFbtMode)
+            {
+                if (_session.Current != null)
+                {
+                    _settings.lastAvatarPath = _session.Current.SourcePath;
+                    _session.Unload();
+                    AppBootstrap.Save();
+                }
+
+                _rawFbtModeWasActive = true;
+                return;
+            }
+
+            if (_rawFbtModeWasActive)
+            {
+                _rawFbtModeWasActive = false;
+                string path = _settings.lastAvatarPath;
+                if (_session.Current == null && !_session.IsLoading && !string.IsNullOrWhiteSpace(path) && File.Exists(path))
+                {
+                    _session.Load(path);
+                }
+            }
+        }
+
         private void OnDestroy()
         {
             // イベント購読を解除
             if (_session != null)
             {
                 _session.AvatarLoaded -= OnAvatarLoaded;
+                _session.AvatarUnloaded -= OnAvatarUnloaded;
             }
+        }
+
+        private void OnAvatarUnloaded()
+        {
+            _cameraAvatarPath = null;
+            _skeleton?.SetAnchor(null, null);
+            _rendering?.SetAvatar(null);
         }
 
         private void LoadBlinkAnimation(BlinkController blink, string avatarPath)

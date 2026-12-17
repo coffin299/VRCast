@@ -14,13 +14,12 @@ using VRCast.Platform;
 namespace VRCast.Tracking
 {
     /// <summary>
-    /// 実験的 FBT の Python Sidecar を起動・停止し、プレビューと姿勢を受け取る。
+    /// 実験的 FBT の Python Sidecar を起動・停止し、姿勢を受け取る。
     /// プロセスが落ちても本体は落とさない。待受は 127.0.0.1 だけ。
     /// </summary>
     public sealed class FbtSidecarProcess : MonoBehaviour
     {
         private const string LogCategory = "Fbt";
-        private const int PreviewPort = 39740;
         private const int PosePort = 39741;
         private const float RestartInterval = 5f;
         private static readonly Regex CameraLine = new Regex(@"^\s*(\d+)\s*:\s*(.+?)\s*$");
@@ -32,26 +31,21 @@ namespace VRCast.Tracking
         private string _mode = string.Empty;
         private float _nextStart;
         private int _parentPid;
-        private Thread _previewThread;
         private Thread _poseThread;
         private volatile bool _network;
-        private byte[] _jpeg;
-        private int _jpegSerial;
-        private int _appliedJpeg;
-        private Texture2D _preview;
         private List<string> _pendingLines = new List<string>();
         private string _pendingPose;
         private List<string> _pendingCameras;
-        private TcpClient _previewClient;
         private UdpClient _poseClient;
         private bool _alignHead;
+        private readonly FbtOscSender _osc = new FbtOscSender();
+        private int _lastOscFrame = -1;
 
         public string Status { get; private set; } = "Not started";
         public FbtStatusMessage LatestStatus { get; private set; }
         public IReadOnlyList<string> Cameras { get; private set; } = new List<string>();
         public bool IsInstalling { get; private set; }
         public string InstallProgress { get; private set; } = string.Empty;
-        public Texture2D Preview => _preview;
 
         public void Initialize(AppSettings settings)
         {
@@ -85,6 +79,7 @@ namespace VRCast.Tracking
                 "weights/body_config.json",
                 "weights/yolox_humanart.onnx",
                 "soma/SOMA_neutral.npz",
+                "models/hand_landmarker.task",
             };
             foreach (string relative in required)
             {
@@ -107,6 +102,55 @@ namespace VRCast.Tracking
             {
                 return _poses.TryGet(out frame);
             }
+        }
+
+        /// <summary>
+        /// アバターをロードせずに、受信中の腰位置・向き・身長を基準として保存する。
+        /// </summary>
+        public bool CaptureCalibration()
+        {
+            if (_settings == null || !TryGetFrame(out FbtFrame frame) || !frame.SkeletonOk)
+            {
+                return false;
+            }
+
+            bool hasHip = false;
+            bool hasHead = false;
+            Vector3 hip = Vector3.zero;
+            Vector3 head = Vector3.zero;
+            foreach (FbtJoint joint in frame.Joints)
+            {
+                if (!joint.Tracked)
+                {
+                    continue;
+                }
+
+                if (joint.Role == "hips")
+                {
+                    hip = joint.Position;
+                    hasHip = true;
+                }
+                else if (joint.Role == "head")
+                {
+                    head = joint.Position;
+                    hasHead = true;
+                }
+            }
+
+            if (!hasHip)
+            {
+                return false;
+            }
+
+            _settings.experimentalFbtNeutralHip = hip;
+            _settings.experimentalFbtYaw = Mathf.Atan2(hip.x, hip.z) * Mathf.Rad2Deg;
+            float body = hasHead ? Mathf.Abs(head.y - hip.y) : 0f;
+            _settings.experimentalFbtScale = body > 0.2f
+                ? _settings.experimentalFbtUserHeight / (body * 1.15f)
+                : 1f;
+            _settings.experimentalFbtCalibrated = true;
+            RequestHeadAlignment();
+            return true;
         }
 
         /// <summary>
@@ -158,7 +202,7 @@ namespace VRCast.Tracking
             DrainLines();
             DrainPoses();
             ApplyPendingCameras();
-            ApplyPreview();
+            SendOscFrame();
             if (_process != null && _process.HasExited)
             {
                 int code = _process.ExitCode;
@@ -212,10 +256,7 @@ namespace VRCast.Tracking
         private void OnDestroy()
         {
             StopProcess();
-            if (_preview != null)
-            {
-                Destroy(_preview);
-            }
+            _osc.Dispose();
         }
 
         private void StartPython(string arguments, string mode)
@@ -260,10 +301,14 @@ namespace VRCast.Tracking
         private void StartNetwork()
         {
             StopNetwork();
+            _poses.Clear();
+            _lastOscFrame = -1;
+            lock (_lock)
+            {
+                _pendingPose = null;
+            }
             _network = true;
-            _previewThread = new Thread(ReadPreview) { IsBackground = true, Name = "FbtPreview" };
             _poseThread = new Thread(ReadPose) { IsBackground = true, Name = "FbtPose" };
-            _previewThread.Start();
             _poseThread.Start();
         }
 
@@ -330,15 +375,6 @@ namespace VRCast.Tracking
             _network = false;
             try
             {
-                _previewClient?.Close();
-            }
-            catch (Exception)
-            {
-                // 読み取りスレッドが先に閉じていても、停止は続ける
-            }
-
-            try
-            {
                 _poseClient?.Close();
             }
             catch (Exception)
@@ -346,9 +382,7 @@ namespace VRCast.Tracking
                 // 姿勢の待受が先に閉じていても、停止は続ける
             }
 
-            _previewClient = null;
             _poseClient = null;
-            _previewThread = null;
             _poseThread = null;
         }
 
@@ -398,6 +432,33 @@ namespace VRCast.Tracking
             if (json != null && FbtPacket.TryParseFrame(json, out FbtFrame frame))
             {
                 _poses.Push(frame);
+            }
+        }
+
+        private void SendOscFrame()
+        {
+            if (!_settings.experimentalFbtEnabled || !_settings.experimentalFbtOscEnabled)
+            {
+                _lastOscFrame = -1;
+                return;
+            }
+
+            if (!_poses.TryGet(out FbtFrame frame) || frame.FrameId == _lastOscFrame)
+            {
+                return;
+            }
+
+            _lastOscFrame = frame.FrameId;
+            if (!frame.SkeletonOk)
+            {
+                return;
+            }
+
+            _osc.Ensure(_settings.experimentalFbtOscHost, _settings.experimentalFbtOscPort);
+            _osc.SendBody(frame, _settings);
+            if (ConsumeHeadAlignment())
+            {
+                _osc.SendHeadAlignment(frame);
             }
         }
 
@@ -455,93 +516,6 @@ namespace VRCast.Tracking
             }
         }
 
-        private void ApplyPreview()
-        {
-            byte[] jpeg;
-            int serial;
-            lock (_lock)
-            {
-                if (_jpeg == null || _jpegSerial == _appliedJpeg)
-                {
-                    return;
-                }
-
-                jpeg = _jpeg;
-                serial = _jpegSerial;
-            }
-
-            if (_preview == null)
-            {
-                _preview = new Texture2D(2, 2, TextureFormat.RGB24, false);
-            }
-
-            if (_preview.LoadImage(jpeg))
-            {
-                _appliedJpeg = serial;
-            }
-        }
-
-        private void ReadPreview()
-        {
-            while (_network)
-            {
-                TcpClient client = null;
-                try
-                {
-                    client = new TcpClient();
-                    _previewClient = client;
-                    client.Connect(IPAddress.Loopback, PreviewPort);
-                    NetworkStream stream = client.GetStream();
-                    var header = new byte[4];
-                    while (_network)
-                    {
-                        if (!ReadExact(stream, header, 4))
-                        {
-                            break;
-                        }
-
-                        int length = (header[0] << 24) | (header[1] << 16) | (header[2] << 8) | header[3];
-                        if (length <= 0 || length > 2_000_000)
-                        {
-                            break;
-                        }
-
-                        var body = new byte[length];
-                        if (!ReadExact(stream, body, length))
-                        {
-                            break;
-                        }
-
-                        lock (_lock)
-                        {
-                            _jpeg = body;
-                            _jpegSerial++;
-                        }
-                    }
-                }
-                catch (Exception)
-                {
-                    // まだ Sidecar が待受を始める前は、少し待ってつなぎ直す
-                }
-                finally
-                {
-                    try
-                    {
-                        client?.Close();
-                    }
-                    catch (Exception)
-                    {
-                        // 停止側が先に閉じていても、読み取りスレッドは終わる
-                    }
-                }
-
-                if (_network)
-                {
-                    Thread.Sleep(300);
-                }
-            }
-        }
-
         private void ReadPose()
         {
             UdpClient client = null;
@@ -594,23 +568,6 @@ namespace VRCast.Tracking
             }
         }
 
-        private static bool ReadExact(NetworkStream stream, byte[] buffer, int length)
-        {
-            int offset = 0;
-            while (offset < length)
-            {
-                int read = stream.Read(buffer, offset, length - offset);
-                if (read <= 0)
-                {
-                    return false;
-                }
-
-                offset += read;
-            }
-
-            return true;
-        }
-
         private string LaunchKey()
         {
             return _settings.experimentalFbtCameraIndex + ":" + _settings.experimentalFbtWidth + "x"
@@ -624,7 +581,6 @@ namespace VRCast.Tracking
                 + " -w " + _settings.experimentalFbtWidth
                 + " --height " + _settings.experimentalFbtHeight
                 + " --fps " + _settings.experimentalFbtFps
-                + " --preview-port " + PreviewPort
                 + " --pose-port " + PosePort
                 + " --parent-pid " + _parentPid
                 + " --model-dir \"" + ModelDirectory() + "\"";

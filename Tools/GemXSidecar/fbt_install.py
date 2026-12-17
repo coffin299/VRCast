@@ -43,25 +43,20 @@ VRCast does not redistribute these files. They were downloaded by the user
 from the official locations below.
 
 - GEM-X code: Apache License 2.0 (installed into the local virtual environment).
-  Some upstream hand-processing files keep OpenMDW License Agreement 1.1 and
-  stay in that environment only.
-- GEM-X Body Pose / Body Motion weights, including vitpose.pth:
-  NVIDIA Open Model License. body_s240000.ckpt and vitpose.pth were initialized
+- GEM-X Body Pose weights:
+  NVIDIA Open Model License. body_s240000.ckpt was initialized
   from SAM 3D Body and remain subject to the SAM License as well.
-- EgoHand weights (egohand_s060000.ckpt): OpenMDW License Agreement 1.1.
-  The model card also mentions Apache License 2.0 as additional information.
 - SOMA v0.3.3 geometry: nvidia/SOMA-X revision v0.3.3.
 - Person detector: OpenMMLab YOLOX-X HumanArt ONNX archive. Not redistributed
   by VRCast. The Human-Art training annotations are distributed for research.
-- Hand detector: nvidia/RT-DETR-Hand-Detector-v1 hand_detector.onnx, under the
-  license shipped with that repository.
+- MediaPipe Hand Landmarker task: Apache License 2.0.
 
 Sources:
 https://github.com/NVlabs/GEM-X
 https://huggingface.co/nvidia/GEM-X
 https://huggingface.co/nvidia/SOMA-X
-https://huggingface.co/nvidia/EgoHand-v1
-https://huggingface.co/nvidia/RT-DETR-Hand-Detector-v1
+https://github.com/google-ai-edge/mediapipe
+https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task
 https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/yolox_x_8xb8-300e_humanart-a39d44ed.zip
 """
 
@@ -73,21 +68,6 @@ FILES = [
     ("weights/body_config.json",
      "https://huggingface.co/nvidia/GEM-X/resolve/main/body_config.json",
      "NVIDIA Open Model License", False),
-    ("weights/motion_native77_e774_s292175.ckpt",
-     "https://huggingface.co/nvidia/GEM-X/resolve/main/motion_native77_e774_s292175.ckpt",
-     "NVIDIA Open Model License", False),
-    ("weights/motion_stats_raw.npz",
-     "https://huggingface.co/nvidia/GEM-X/resolve/main/motion_stats_raw.npz",
-     "NVIDIA Open Model License", False),
-    ("weights/motion_native77.yaml",
-     "https://huggingface.co/nvidia/GEM-X/resolve/main/motion_native77.yaml",
-     "NVIDIA Open Model License", False),
-    ("weights/body_video_native77.yaml",
-     "https://huggingface.co/nvidia/GEM-X/resolve/main/body_video_native77.yaml",
-     "NVIDIA Open Model License", False),
-    ("weights/vitpose.pth",
-     "https://huggingface.co/nvidia/GEM-X/resolve/main/vitpose.pth",
-     "NVIDIA Open Model License; SAM License", False),
     ("weights/yolox_humanart.onnx",
      "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/yolox_x_8xb8-300e_humanart-a39d44ed.zip",
      "OpenMMLab YOLOX HumanArt archive (not redistributed by VRCast)", True),
@@ -103,25 +83,24 @@ FILES = [
     ("soma/correctives_model.pt",
      "https://huggingface.co/nvidia/SOMA-X/resolve/v0.3.3/correctives_model.pt",
      "nvidia/SOMA-X v0.3.3", False),
-    ("soma/SOMAHand.npz",
-     "https://huggingface.co/nvidia/SOMA-X/resolve/v0.3.3/SOMAHand.npz",
-     "nvidia/SOMA-X v0.3.3", False),
-    ("soma/MHR/mhr_model_lod1.pt",
-     "https://huggingface.co/nvidia/SOMA-X/resolve/v0.3.3/MHR/mhr_model_lod1.pt",
-     "nvidia/SOMA-X v0.3.3", False),
-    ("soma/MHR/base_body_lod1.obj",
-     "https://huggingface.co/nvidia/SOMA-X/resolve/v0.3.3/MHR/base_body_lod1.obj",
-     "nvidia/SOMA-X v0.3.3", False),
-    ("soma/MHR/SOMA_wrap_lod1.obj",
-     "https://huggingface.co/nvidia/SOMA-X/resolve/v0.3.3/MHR/SOMA_wrap_lod1.obj",
-     "nvidia/SOMA-X v0.3.3", False),
-    ("weights/egohand_s060000.ckpt",
-     "https://huggingface.co/nvidia/EgoHand-v1/resolve/main/egohand_s060000.ckpt",
-     "OpenMDW-1.1", False),
-    ("weights/hand_detector.onnx",
-     "https://huggingface.co/nvidia/RT-DETR-Hand-Detector-v1/resolve/main/hand_detector.onnx",
-     "nvidia/RT-DETR-Hand-Detector-v1", False),
+    ("models/hand_landmarker.task",
+     "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task",
+     "Apache-2.0", False),
 ]
+
+OBSOLETE_FILES = (
+    "weights/motion_native77_e774_s292175.ckpt",
+    "weights/motion_stats_raw.npz",
+    "weights/motion_native77.yaml",
+    "weights/body_video_native77.yaml",
+    "weights/vitpose.pth",
+    "soma/SOMAHand.npz",
+    "soma/MHR/mhr_model_lod1.pt",
+    "soma/MHR/base_body_lod1.obj",
+    "soma/MHR/SOMA_wrap_lod1.obj",
+    "weights/egohand_s060000.ckpt",
+    "weights/hand_detector.onnx",
+)
 
 
 # onnxruntime の Windows 用 wheel がある版。3.15 には 2026-12 時点で無い。
@@ -367,22 +346,12 @@ def log(level, message):
 LABELS = {
     "weights/body_s240000.ckpt": "体の姿勢",
     "weights/body_config.json": "体の設定",
-    "weights/motion_native77_e774_s292175.ckpt": "体の動き",
-    "weights/motion_stats_raw.npz": "動きの統計",
-    "weights/motion_native77.yaml": "動きの設定",
-    "weights/body_video_native77.yaml": "映像の設定",
-    "weights/vitpose.pth": "姿勢の補助",
     "weights/yolox_humanart.onnx": "人の検出",
     "soma/SOMA_neutral.npz": "体の形",
     "soma/SOMA_template_rig.usda": "体の骨格",
     "soma/SOMA_procedural_transforms.json": "体の補正",
     "soma/correctives_model.pt": "体の補正モデル",
-    "soma/SOMAHand.npz": "手の形",
-    "soma/MHR/mhr_model_lod1.pt": "体のモデル",
-    "soma/MHR/base_body_lod1.obj": "体の外形",
-    "soma/MHR/SOMA_wrap_lod1.obj": "体の外形",
-    "weights/egohand_s060000.ckpt": "指の姿勢",
-    "weights/hand_detector.onnx": "手の検出",
+    "models/hand_landmarker.task": "MediaPipe の手・指",
 }
 
 # 取得中だけ進捗行を出す。カメラ起動時の追加インストールでは出さない
@@ -698,7 +667,7 @@ def environment_imports(python):
     if python is None or not Path(python).exists():
         return False
     completed = subprocess.run(
-        [str(python), "-c", "import torch, cv2, onnxruntime"],
+        [str(python), "-c", "import torch, cv2, onnxruntime, mediapipe"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
@@ -757,14 +726,14 @@ def ensure_environment(root):
     # GEM を入れる前に CUDA 版を入れる（後から CPU 版で上書きされないようにする）
     install_cuda_torch(python)
     progress(index, count, "追加のパッケージを入れています", force=True)
-    run_checked(pip_command(python, "install", "huggingface_hub", "onnxruntime>=1.20,<2"))
+    run_checked(pip_command(python, "install", "huggingface_hub", "onnxruntime>=1.20,<2", "mediapipe>=0.10.14,<0.11"))
     if not (source / "pyproject.toml").exists() and not (source / "setup.py").exists():
         source.parent.mkdir(parents=True, exist_ok=True)
         progress(index, count, "GEM-X を取得しています", force=True)
         run_checked(["git", "clone", "--depth", "1", "https://github.com/NVlabs/GEM-X.git", str(source)])
-    # Hand 用の追加依存は仮想環境内に留める。Open3D の render は Windows では入れない
+    # Body Pose 用の追加依存は仮想環境内に留める。Hand は小さな MediaPipe task を使う。
     progress(index, count, "GEM-X を入れています", force=True)
-    run_checked(pip_command(python, "install", "-e", ".[video,hand]"), cwd=str(source))
+    run_checked(pip_command(python, "install", "-e", ".[video]"), cwd=str(source))
     return python
 
 
@@ -814,6 +783,18 @@ def install(explicit_dir):
         }
         log("INFO", f"saved {relative}")
     (root / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    # 以前のインストーラーが取得した巨大な未使用モデルを片付ける。
+    for relative in OBSOLETE_FILES:
+        obsolete = root / relative
+        try:
+            obsolete.unlink(missing_ok=True)
+        except OSError as error:
+            log("WARN", f"could not remove obsolete model {relative}: {error}")
+    for directory in (root / "soma" / "MHR",):
+        try:
+            directory.rmdir()
+        except OSError:
+            pass
     progress(total, total, "取得が完了しました", "100%", force=True)
     log("INFO", "model install finished")
     return 0
@@ -840,6 +821,7 @@ def verify(explicit_dir):
         "weights/body_config.json",
         "weights/yolox_humanart.onnx",
         "soma/SOMA_neutral.npz",
+        "models/hand_landmarker.task",
     )
     for relative in required:
         if relative not in files:

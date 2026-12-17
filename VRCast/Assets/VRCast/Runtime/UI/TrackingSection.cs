@@ -1574,7 +1574,9 @@ namespace VRCast.UI
                 case "Installed":
                     return Loc.T("Download finished", "取得しました", "받기가 끝났습니다", "下载完成", "下載完成");
                 case "Starting":
-                    return Loc.T("Starting", "起動しています", "시작 중", "正在启动", "正在啟動");
+                    return Loc.T("Initializing", "初期化中", "초기화 중", "正在初始化", "正在初始化");
+                case "initializing":
+                    return Loc.T("Initializing", "初期化中", "초기화 중", "正在初始化", "正在初始化");
                 case "Stopped":
                     return Loc.T("Stopped", "停止", "중지", "已停止", "已停止");
                 case "Not started":
@@ -1668,16 +1670,10 @@ namespace VRCast.UI
         {
             LicenseLink("NVIDIA Open Model License",
                 "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/");
-            GUILayout.BeginHorizontal();
             LicenseLink("Apache-2.0", "https://www.apache.org/licenses/LICENSE-2.0");
-            LicenseLink("OpenMDW-1.1", "https://openmdw.ai/license/1.1/");
-            GUILayout.EndHorizontal();
-            GUILayout.BeginHorizontal();
             LicenseLink("SOMA-X", "https://huggingface.co/nvidia/SOMA-X");
             LicenseLink("HumanArt", "https://github.com/open-mmlab/mmpose/blob/main/LICENSE");
-            GUILayout.EndHorizontal();
-            LicenseLink(Loc.T("Hand detector", "手の検出", "손 검출", "手部检测", "手部偵測"),
-                "https://huggingface.co/nvidia/RT-DETR-Hand-Detector-v1");
+            LicenseLink("MediaPipe Hand Landmarker", "https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE");
         }
 
         /// <summary>
@@ -1844,8 +1840,7 @@ namespace VRCast.UI
 
             if (GUILayout.Button(Loc.T("Calibrate", "キャリブレーション", "보정", "校准", "校正")))
             {
-                FbtDriver driver = _avatar.Get<FbtDriver>();
-                if (driver != null && driver.CaptureCalibration())
+                if (_fbt != null && _fbt.CaptureCalibration())
                 {
                     AppBootstrap.Save();
                 }
@@ -1858,15 +1853,20 @@ namespace VRCast.UI
                 _settings.experimentalFbtOscEnabled,
                 Loc.T("Send 8 trackers to VRChat (OSC)", "VRChat へ 8 点を送る（OSC）",
                     "VRChat에 8개 보내기 (OSC)", "向 VRChat 发送 8 个追踪器（OSC）", "向 VRChat 傳送 8 個追蹤器（OSC）"));
+            if (_settings.experimentalFbtEnabled && _settings.experimentalFbtOscEnabled)
+            {
+                GuiControls.Hint(Loc.T(
+                    "The local avatar is unloaded in OSC mode. The raw skeleton stays visible to save resources for VRChat.",
+                    "OSC モード中はローカルのアバターをアンロードし、VRChat に負荷を回すため生骨格を表示します。",
+                    "OSC 모드에서는 VRChat에 자원을 쓰도록 로컬 아바타를 언로드하고 원시 스켈레톤을 표시합니다.",
+                    "OSC 模式会卸载本地虚拟形象并显示原始骨架，把资源留给 VRChat。",
+                    "OSC 模式會卸載本機虛擬形象並顯示原始骨架，把資源留給 VRChat。"));
+            }
             _settings.experimentalFbtOscHost = GUILayout.TextField(
                 string.IsNullOrEmpty(_settings.experimentalFbtOscHost) ? "127.0.0.1" : _settings.experimentalFbtOscHost);
             _settings.experimentalFbtOscPort = GuiControls.PortField(
                 "OSC", ref _fbtOscPortInput, _settings.experimentalFbtOscPort,
                 AppSettings.MinTrackingPort, AppSettings.MaxTrackingPort);
-            if (_fbt.Preview != null)
-            {
-                GUILayout.Label(_fbt.Preview, GUILayout.Height(180f));
-            }
         }
 
         private void DrawFbtCamera()

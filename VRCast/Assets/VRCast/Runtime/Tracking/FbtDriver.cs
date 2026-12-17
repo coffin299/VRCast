@@ -38,7 +38,6 @@ namespace VRCast.Tracking
         private float _weight;
         private int _lastFrame = -1;
         private readonly FbtVectorSmoother _hipFilter = new FbtVectorSmoother();
-        private readonly FbtOscSender _osc = new FbtOscSender();
 
         /// <summary>
         /// 役割名を Humanoid のボーンにする。一致しなければ false。
@@ -97,11 +96,6 @@ namespace VRCast.Tracking
             }
         }
 
-        private void OnDestroy()
-        {
-            _osc.Dispose();
-        }
-
         private void Update()
         {
             // 前フレームに書いた回転を、他が書き換えていなければ戻す
@@ -157,15 +151,6 @@ namespace VRCast.Tracking
             }
 
             Apply();
-            if (_settings.experimentalFbtOscEnabled && hipsTracked)
-            {
-                _osc.Ensure(_settings.experimentalFbtOscHost, _settings.experimentalFbtOscPort);
-                _osc.SendBody(_bones);
-                if (_source.ConsumeHeadAlignment())
-                {
-                    _osc.SendHeadAlignment(_bones[(int)HumanBodyBones.Head]);
-                }
-            }
         }
 
         private void UpdateTargets(FbtFrame frame)
@@ -278,43 +263,13 @@ namespace VRCast.Tracking
         /// </summary>
         public bool CaptureCalibration()
         {
-            if (_source == null || !_source.TryGetFrame(out FbtFrame frame) || !frame.SkeletonOk)
+            bool calibrated = _source != null && _source.CaptureCalibration();
+            if (calibrated)
             {
-                return false;
+                _hipFilter.Reset();
             }
 
-            Vector3 hip = Vector3.zero;
-            Vector3 head = Vector3.zero;
-            bool hasHip = false;
-            bool hasHead = false;
-            foreach (FbtJoint joint in frame.Joints)
-            {
-                if (joint.Role == "hips" && joint.Tracked)
-                {
-                    hip = joint.Position;
-                    hasHip = true;
-                }
-
-                if (joint.Role == "head" && joint.Tracked)
-                {
-                    head = joint.Position;
-                    hasHead = true;
-                }
-            }
-
-            if (!hasHip)
-            {
-                return false;
-            }
-
-            _settings.experimentalFbtNeutralHip = hip;
-            _settings.experimentalFbtYaw = Mathf.Atan2(hip.x, hip.z) * Mathf.Rad2Deg;
-            float body = hasHead ? Mathf.Abs(head.y - hip.y) : 0f;
-            _settings.experimentalFbtScale = body > 0.2f ? _settings.experimentalFbtUserHeight / (body * 1.15f) : 1f;
-            _settings.experimentalFbtCalibrated = true;
-            _source.RequestHeadAlignment();
-            _hipFilter.Reset();
-            return true;
+            return calibrated;
         }
 
         private static Dictionary<string, HumanBodyBones> CreateRoles()
