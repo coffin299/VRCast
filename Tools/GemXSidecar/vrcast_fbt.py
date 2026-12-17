@@ -134,7 +134,6 @@ def capture_loop(capture, latest, stop, parent, lost, video_fps=0.0, freeze=Fals
                 if not parent_alive(parent):
                     stop.set()
                     return
-                latest.put(frame)
             return
         if frame_interval:
             next_frame_at += frame_interval
@@ -261,6 +260,9 @@ def run_camera(args):
     input_fps = 0.0
     infer_fps = 0.0
     infer_ms = 0.0
+    body_state = "lost"
+    left_hand_state = "lost"
+    right_hand_state = "lost"
     frame_id = 0
     seen = 0
     last_status = 0.0
@@ -276,6 +278,7 @@ def run_camera(args):
                     status_line(current_status(
                         args, reason, device, motion, input_fps, infer_fps, infer_ms,
                         "running" if seen else "waiting",
+                        body_state, left_hand_state, right_hand_state,
                         message="" if seen else "Waiting for a camera frame"))
                 time.sleep(0.01)
                 continue
@@ -311,6 +314,15 @@ def run_camera(args):
                     }).encode("utf-8")
                     if len(payload) < 60000:
                         pose_socket.sendto(payload, ("127.0.0.1", args.pose_port))
+            body_state = "tracked" if any(
+                joint.get("role") == "hips" and joint.get("tracking_state") == "tracked" for joint in joints
+            ) else "lost"
+            left_hand_state = "tracked" if any(
+                str(joint.get("role", "")).startswith("left_thumb") for joint in joints
+            ) else "lost"
+            right_hand_state = "tracked" if any(
+                str(joint.get("role", "")).startswith("right_thumb") for joint in joints
+            ) else "lost"
             if now - window >= 1.0:
                 elapsed = now - window
                 input_fps = read_count / elapsed
@@ -320,11 +332,9 @@ def run_camera(args):
                 window = now
             if now - last_status > 0.5:
                 last_status = now
-                body = "tracked" if any(joint.get("role") == "hips" and joint.get("tracking_state") == "tracked" for joint in joints) else "lost"
-                left = "tracked" if any(str(joint.get("role", "")).startswith("left_thumb") for joint in joints) else "lost"
-                right = "tracked" if any(str(joint.get("role", "")).startswith("right_thumb") for joint in joints) else "lost"
                 status_line(current_status(
-                    args, reason, device, motion, input_fps, infer_fps, infer_ms, "running", body, left, right))
+                    args, reason, device, motion, input_fps, infer_fps, infer_ms, "running",
+                    body_state, left_hand_state, right_hand_state))
     finally:
         stop.set()
         if progress_stop is not None:
