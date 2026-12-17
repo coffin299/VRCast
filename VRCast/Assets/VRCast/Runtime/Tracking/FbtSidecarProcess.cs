@@ -75,10 +75,7 @@ namespace VRCast.Tracking
 
             string[] required =
             {
-                "weights/body_s240000.ckpt",
-                "weights/body_config.json",
-                "weights/yolox_humanart.onnx",
-                "soma/SOMA_neutral.npz",
+                "models/pose_landmarker_heavy.task",
                 "models/hand_landmarker.task",
             };
             foreach (string relative in required)
@@ -683,17 +680,17 @@ namespace VRCast.Tracking
 
         public static string ModelDirectory()
         {
-            // ビルドしたアプリでは exe の隣。VRCast_Data/models/GEM-X
+            // ビルドしたアプリでは exe の隣。VRCast_Data/models/MediaPipe
             if (!Application.isEditor)
             {
-                return Path.Combine(Application.dataPath, "models", "GEM-X");
+                return Path.Combine(Application.dataPath, "models", "MediaPipe");
             }
 
-            return Path.Combine(ModelDirectoryParent(), "models", "GEM-X");
+            return Path.Combine(ModelDirectoryParent(), "models", "MediaPipe");
         }
 
         /// <summary>
-        /// pyvenv.cfg が 3.10〜3.14 なら true。3.15 には onnxruntime の wheel が無い。
+        /// pyvenv.cfg が MediaPipe wheel のある Python 3.10〜3.14 なら true。
         /// </summary>
         private static bool IsSupportedVenv(string pythonExe)
         {

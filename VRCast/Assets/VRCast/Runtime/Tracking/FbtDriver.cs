@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using VRCast.Core;
@@ -5,9 +6,9 @@ using VRCast.Core;
 namespace VRCast.Tracking
 {
     /// <summary>
-    /// GEM-X の姿勢で Humanoid のボーンを動かす。
-    /// 受信した局所回転を、アバターの T ポーズへ掛けて書く。指は役割名が付いた関節だけ。
-    /// VMC の全身や MediaPipe の腕・脚とは同時に書かない（呼び出し側がそちらを止める）。
+    /// 全身トラッキングの姿勢で Humanoid のボーンを動かす。
+    /// 回転データは T ポーズへ適用し、MediaPipe の位置データは骨格間の向きから回転を再構成する。
+    /// VMC の全身トラッキングとは同時に書かない（呼び出し側がそちらを止める）。
     /// </summary>
     [DefaultExecutionOrder(-88)]
     public sealed class FbtDriver : MonoBehaviour
@@ -18,6 +19,58 @@ namespace VRCast.Tracking
         private const float Beta = 0.4f;
 
         private static readonly Dictionary<string, HumanBodyBones> Roles = CreateRoles();
+        private static readonly (HumanBodyBones Bone, string Start, string End, HumanBodyBones Child)[] LandmarkSegments =
+        {
+            (HumanBodyBones.Hips, "hips", "spine", HumanBodyBones.Spine),
+            (HumanBodyBones.Spine, "spine", "chest", HumanBodyBones.Chest),
+            (HumanBodyBones.Chest, "chest", "upper_chest", HumanBodyBones.UpperChest),
+            (HumanBodyBones.UpperChest, "upper_chest", "neck", HumanBodyBones.Neck),
+            (HumanBodyBones.Neck, "neck", "head", HumanBodyBones.Head),
+            (HumanBodyBones.LeftShoulder, "upper_chest", "left_shoulder", HumanBodyBones.LeftUpperArm),
+            (HumanBodyBones.RightShoulder, "upper_chest", "right_shoulder", HumanBodyBones.RightUpperArm),
+            (HumanBodyBones.LeftUpperArm, "left_shoulder", "left_upper_arm", HumanBodyBones.LeftLowerArm),
+            (HumanBodyBones.RightUpperArm, "right_shoulder", "right_upper_arm", HumanBodyBones.RightLowerArm),
+            (HumanBodyBones.LeftLowerArm, "left_upper_arm", "left_lower_arm", HumanBodyBones.LeftHand),
+            (HumanBodyBones.RightLowerArm, "right_upper_arm", "right_lower_arm", HumanBodyBones.RightHand),
+            (HumanBodyBones.LeftHand, "left_lower_arm", "left_middle_proximal", HumanBodyBones.LeftMiddleProximal),
+            (HumanBodyBones.RightHand, "right_lower_arm", "right_middle_proximal", HumanBodyBones.RightMiddleProximal),
+            (HumanBodyBones.LeftUpperLeg, "left_upper_leg", "left_lower_leg", HumanBodyBones.LeftLowerLeg),
+            (HumanBodyBones.RightUpperLeg, "right_upper_leg", "right_lower_leg", HumanBodyBones.RightLowerLeg),
+            (HumanBodyBones.LeftLowerLeg, "left_lower_leg", "left_foot", HumanBodyBones.LeftFoot),
+            (HumanBodyBones.RightLowerLeg, "right_lower_leg", "right_foot", HumanBodyBones.RightFoot),
+            (HumanBodyBones.LeftFoot, "left_foot", "left_toes", HumanBodyBones.LeftToes),
+            (HumanBodyBones.RightFoot, "right_foot", "right_toes", HumanBodyBones.RightToes),
+            (HumanBodyBones.LeftThumbProximal, "left_thumb_proximal", "left_thumb_intermediate", HumanBodyBones.LeftThumbIntermediate),
+            (HumanBodyBones.LeftThumbIntermediate, "left_thumb_intermediate", "left_thumb_distal", HumanBodyBones.LeftThumbDistal),
+            (HumanBodyBones.LeftThumbDistal, "left_thumb_distal", "left_thumb_tip", HumanBodyBones.LastBone),
+            (HumanBodyBones.LeftIndexProximal, "left_index_proximal", "left_index_intermediate", HumanBodyBones.LeftIndexIntermediate),
+            (HumanBodyBones.LeftIndexIntermediate, "left_index_intermediate", "left_index_distal", HumanBodyBones.LeftIndexDistal),
+            (HumanBodyBones.LeftIndexDistal, "left_index_distal", "left_index_tip", HumanBodyBones.LastBone),
+            (HumanBodyBones.LeftMiddleProximal, "left_middle_proximal", "left_middle_intermediate", HumanBodyBones.LeftMiddleIntermediate),
+            (HumanBodyBones.LeftMiddleIntermediate, "left_middle_intermediate", "left_middle_distal", HumanBodyBones.LeftMiddleDistal),
+            (HumanBodyBones.LeftMiddleDistal, "left_middle_distal", "left_middle_tip", HumanBodyBones.LastBone),
+            (HumanBodyBones.LeftRingProximal, "left_ring_proximal", "left_ring_intermediate", HumanBodyBones.LeftRingIntermediate),
+            (HumanBodyBones.LeftRingIntermediate, "left_ring_intermediate", "left_ring_distal", HumanBodyBones.LeftRingDistal),
+            (HumanBodyBones.LeftRingDistal, "left_ring_distal", "left_ring_tip", HumanBodyBones.LastBone),
+            (HumanBodyBones.LeftLittleProximal, "left_little_proximal", "left_little_intermediate", HumanBodyBones.LeftLittleIntermediate),
+            (HumanBodyBones.LeftLittleIntermediate, "left_little_intermediate", "left_little_distal", HumanBodyBones.LeftLittleDistal),
+            (HumanBodyBones.LeftLittleDistal, "left_little_distal", "left_little_tip", HumanBodyBones.LastBone),
+            (HumanBodyBones.RightThumbProximal, "right_thumb_proximal", "right_thumb_intermediate", HumanBodyBones.RightThumbIntermediate),
+            (HumanBodyBones.RightThumbIntermediate, "right_thumb_intermediate", "right_thumb_distal", HumanBodyBones.RightThumbDistal),
+            (HumanBodyBones.RightThumbDistal, "right_thumb_distal", "right_thumb_tip", HumanBodyBones.LastBone),
+            (HumanBodyBones.RightIndexProximal, "right_index_proximal", "right_index_intermediate", HumanBodyBones.RightIndexIntermediate),
+            (HumanBodyBones.RightIndexIntermediate, "right_index_intermediate", "right_index_distal", HumanBodyBones.RightIndexDistal),
+            (HumanBodyBones.RightIndexDistal, "right_index_distal", "right_index_tip", HumanBodyBones.LastBone),
+            (HumanBodyBones.RightMiddleProximal, "right_middle_proximal", "right_middle_intermediate", HumanBodyBones.RightMiddleIntermediate),
+            (HumanBodyBones.RightMiddleIntermediate, "right_middle_intermediate", "right_middle_distal", HumanBodyBones.RightMiddleDistal),
+            (HumanBodyBones.RightMiddleDistal, "right_middle_distal", "right_middle_tip", HumanBodyBones.LastBone),
+            (HumanBodyBones.RightRingProximal, "right_ring_proximal", "right_ring_intermediate", HumanBodyBones.RightRingIntermediate),
+            (HumanBodyBones.RightRingIntermediate, "right_ring_intermediate", "right_ring_distal", HumanBodyBones.RightRingDistal),
+            (HumanBodyBones.RightRingDistal, "right_ring_distal", "right_ring_tip", HumanBodyBones.LastBone),
+            (HumanBodyBones.RightLittleProximal, "right_little_proximal", "right_little_intermediate", HumanBodyBones.RightLittleIntermediate),
+            (HumanBodyBones.RightLittleIntermediate, "right_little_intermediate", "right_little_distal", HumanBodyBones.RightLittleDistal),
+            (HumanBodyBones.RightLittleDistal, "right_little_distal", "right_little_tip", HumanBodyBones.LastBone),
+        };
 
         private FbtSidecarProcess _source;
         private AppSettings _settings;
@@ -32,6 +85,7 @@ namespace VRCast.Tracking
         private readonly FbtRotationSmoother[] _rotationFilters = new FbtRotationSmoother[HumanoidPoseFrame.BoneCount];
         private Quaternion[] _base;
         private Quaternion[] _written;
+        private Vector3[] _restDirections;
         private Vector3 _hipsBase;
         private Vector3 _hipsWritten;
         private bool _applied;
@@ -90,9 +144,32 @@ namespace VRCast.Tracking
             _lostAt = new float[bones.Length];
             _base = new Quaternion[bones.Length];
             _written = new Quaternion[bones.Length];
+            _restDirections = new Vector3[bones.Length];
             for (int bone = 0; bone < bones.Length; bone++)
             {
                 _rotationFilters[bone] = new FbtRotationSmoother();
+            }
+
+            foreach (var segment in LandmarkSegments)
+            {
+                int bone = (int)segment.Bone;
+                Transform start = _bones[bone];
+                Transform end = segment.Child != HumanBodyBones.LastBone ? _bones[(int)segment.Child] : null;
+                if (start == null)
+                {
+                    continue;
+                }
+
+                Vector3 direction = end != null ? end.position - start.position : Vector3.zero;
+                if (direction.sqrMagnitude < 1e-8f)
+                {
+                    int parent = HumanoidRetarget.Parent[bone];
+                    direction = parent >= 0 && _bones[parent] != null
+                        ? start.position - _bones[parent].position
+                        : start.forward;
+                }
+
+                _restDirections[bone] = transform.InverseTransformDirection(direction.normalized);
             }
         }
 
@@ -155,6 +232,12 @@ namespace VRCast.Tracking
 
         private void UpdateTargets(FbtFrame frame)
         {
+            if (frame.Model == "mediapipe_blazepose")
+            {
+                UpdateLandmarkTargets(frame);
+                return;
+            }
+
             float now = Time.unscaledTime;
             for (int bone = 0; bone < _drive.Length; bone++)
             {
@@ -210,6 +293,100 @@ namespace VRCast.Tracking
             }
         }
 
+        private void UpdateLandmarkTargets(FbtFrame frame)
+        {
+            for (int bone = 0; bone < _drive.Length; bone++)
+            {
+                _drive[bone] = false;
+            }
+
+            bool mirror = _settings.BodyMirror;
+            var points = new Dictionary<string, Vector3>(frame.Joints.Length);
+            foreach (FbtJoint joint in frame.Joints)
+            {
+                if (!joint.Tracked || string.IsNullOrEmpty(joint.Role))
+                {
+                    continue;
+                }
+
+                string role = mirror ? SwapSide(joint.Role) : joint.Role;
+                Vector3 point = joint.Position;
+                if (!mirror)
+                {
+                    point.x = -point.x;
+                }
+
+                points[role] = point;
+            }
+
+            if (_settings.experimentalFbtCalibrated && points.TryGetValue("hips", out Vector3 hip))
+            {
+                Vector3 neutralHip = _settings.experimentalFbtNeutralHip;
+                if (!mirror)
+                {
+                    neutralHip.x = -neutralHip.x;
+                }
+
+                Vector3 delta = hip - neutralHip;
+                delta = Quaternion.Euler(0f, -_settings.experimentalFbtYaw, 0f) * delta;
+                _hipDelta = _hipFilter.Filter(delta * Mathf.Max(0.25f, _settings.experimentalFbtScale),
+                    Time.deltaTime, MinCutoff, Beta);
+            }
+
+            var desiredWorld = new Quaternion[_bones.Length];
+            for (int bone = 0; bone < desiredWorld.Length; bone++)
+            {
+                desiredWorld[bone] = Quaternion.identity;
+            }
+
+            foreach (var segment in LandmarkSegments)
+            {
+                int bone = (int)segment.Bone;
+                if (_bones[bone] == null || !points.TryGetValue(segment.Start, out Vector3 start)
+                    || !points.TryGetValue(segment.End, out Vector3 end))
+                {
+                    continue;
+                }
+
+                Vector3 direction = end - start;
+                if (direction.sqrMagnitude < 1e-8f || _restDirections[bone].sqrMagnitude < 1e-8f)
+                {
+                    continue;
+                }
+
+                desiredWorld[bone] = Quaternion.FromToRotation(_restDirections[bone], direction.normalized);
+                _drive[bone] = true;
+                _seen[bone] = true;
+                _lostAt[bone] = 0f;
+            }
+
+            foreach (int bone in _order)
+            {
+                int parent = HumanoidRetarget.Parent[bone];
+                Quaternion parentDelta = parent >= 0 ? desiredWorld[parent] : Quaternion.identity;
+                if (_drive[bone])
+                {
+                    _target[bone] = Quaternion.Inverse(parentDelta) * desiredWorld[bone];
+                }
+                else if (parent >= 0)
+                {
+                    desiredWorld[bone] = parentDelta;
+                }
+            }
+        }
+
+        private static string SwapSide(string role)
+        {
+            if (role.StartsWith("left_", StringComparison.Ordinal))
+            {
+                return "right_" + role.Substring(5);
+            }
+
+            return role.StartsWith("right_", StringComparison.Ordinal)
+                ? "left_" + role.Substring(6)
+                : role;
+        }
+
         private static Quaternion KeepRootUpright(Quaternion rotation)
         {
             Vector3 up = rotation * Vector3.up;
@@ -218,7 +395,7 @@ namespace VRCast.Tracking
                 return rotation;
             }
 
-            // GEM-X のカメラ根回転が上下反転した場合だけ補正し、ヨーは維持する。
+            // 旧モデルのカメラ根回転が上下反転した場合だけ補正し、ヨーは維持する。
             return Quaternion.FromToRotation(up, Vector3.up) * rotation;
         }
 
@@ -313,6 +490,8 @@ namespace VRCast.Tracking
             };
             AddFingers(roles, "left", HumanBodyBones.LeftThumbProximal);
             AddFingers(roles, "right", HumanBodyBones.RightThumbProximal);
+            roles["left_toes"] = HumanBodyBones.LeftToes;
+            roles["right_toes"] = HumanBodyBones.RightToes;
             return roles;
         }
 

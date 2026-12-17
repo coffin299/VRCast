@@ -639,8 +639,8 @@ namespace VRCast.UI
 
         private void FitToScreen(float screenWidth, float screenHeight)
         {
-            // 高さは画面に収まる範囲（上限あり）、位置は画面内に収める
-            _windowRect.width = WindowWidth;
+            // 幅・高さは画面に収まる範囲（上限あり）、位置も画面内に収める
+            _windowRect.width = Mathf.Min(WindowWidth, Mathf.Max(1f, screenWidth - ScreenMargin * 2f));
             _windowRect.height = Mathf.Clamp(screenHeight - ScreenMargin * 2f, MinWindowHeight, MaxWindowHeight);
             _windowRect.x = Mathf.Clamp(_windowRect.x, 0f, Mathf.Max(0f, screenWidth - _windowRect.width));
             _windowRect.y = Mathf.Clamp(_windowRect.y, 0f, Mathf.Max(0f, screenHeight - _windowRect.height));

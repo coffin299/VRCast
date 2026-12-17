@@ -42,53 +42,33 @@ NOTICE = """\
 VRCast does not redistribute these files. They were downloaded by the user
 from the official locations below.
 
-- GEM-X code: Apache License 2.0 (installed into the local virtual environment).
-- GEM-X Body Pose weights:
-  NVIDIA Open Model License. body_s240000.ckpt was initialized
-  from SAM 3D Body and remain subject to the SAM License as well.
-- SOMA v0.3.3 geometry: nvidia/SOMA-X revision v0.3.3.
-- Person detector: OpenMMLab YOLOX-X HumanArt ONNX archive. Not redistributed
-  by VRCast. The Human-Art training annotations are distributed for research.
-- MediaPipe Hand Landmarker task: Apache License 2.0.
+- MediaPipe Pose Landmarker Heavy and Hand Landmarker models: Apache License 2.0.
 
 Sources:
-https://github.com/NVlabs/GEM-X
-https://huggingface.co/nvidia/GEM-X
-https://huggingface.co/nvidia/SOMA-X
 https://github.com/google-ai-edge/mediapipe
+https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/latest/pose_landmarker_heavy.task
 https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task
-https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/yolox_x_8xb8-300e_humanart-a39d44ed.zip
 """
 
 # (保存相対パス, URL, ライセンス名, zip 内の onnx を取り出すか)
 FILES = [
-    ("weights/body_s240000.ckpt",
-     "https://huggingface.co/nvidia/GEM-X/resolve/main/body_s240000.ckpt",
-     "NVIDIA Open Model License; SAM License", False),
-    ("weights/body_config.json",
-     "https://huggingface.co/nvidia/GEM-X/resolve/main/body_config.json",
-     "NVIDIA Open Model License", False),
-    ("weights/yolox_humanart.onnx",
-     "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/yolox_x_8xb8-300e_humanart-a39d44ed.zip",
-     "OpenMMLab YOLOX HumanArt archive (not redistributed by VRCast)", True),
-    ("soma/SOMA_neutral.npz",
-     "https://huggingface.co/nvidia/SOMA-X/resolve/v0.3.3/SOMA_neutral.npz",
-     "nvidia/SOMA-X v0.3.3", False),
-    ("soma/SOMA_template_rig.usda",
-     "https://huggingface.co/nvidia/SOMA-X/resolve/v0.3.3/SOMA_template_rig.usda",
-     "nvidia/SOMA-X v0.3.3", False),
-    ("soma/SOMA_procedural_transforms.json",
-     "https://huggingface.co/nvidia/SOMA-X/resolve/v0.3.3/SOMA_procedural_transforms.json",
-     "nvidia/SOMA-X v0.3.3", False),
-    ("soma/correctives_model.pt",
-     "https://huggingface.co/nvidia/SOMA-X/resolve/v0.3.3/correctives_model.pt",
-     "nvidia/SOMA-X v0.3.3", False),
+    ("models/pose_landmarker_heavy.task",
+     "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/latest/pose_landmarker_heavy.task",
+     "Apache-2.0", False),
     ("models/hand_landmarker.task",
      "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task",
      "Apache-2.0", False),
 ]
 
 OBSOLETE_FILES = (
+    "weights/body_s240000.ckpt",
+    "weights/body_config.json",
+    "weights/yolox_humanart.onnx",
+    "weights/yolox_humanart.zip",
+    "soma/SOMA_neutral.npz",
+    "soma/SOMA_template_rig.usda",
+    "soma/SOMA_procedural_transforms.json",
+    "soma/correctives_model.pt",
     "weights/motion_native77_e774_s292175.ckpt",
     "weights/motion_stats_raw.npz",
     "weights/motion_native77.yaml",
@@ -103,7 +83,7 @@ OBSOLETE_FILES = (
 )
 
 
-# onnxruntime の Windows 用 wheel がある版。3.15 には 2026-12 時点で無い。
+# MediaPipe Tasks の Windows 用 Python wheel がある版。
 SUPPORTED_MINORS = (12, 13, 11, 14, 10)
 
 
@@ -125,11 +105,11 @@ def player_data_dir():
 
 
 def player_model_dir():
-    """ビルドしたアプリなら VRCast_Data/models/GEM-X。エディターのスクリプトなら None。"""
+    """ビルドしたアプリなら VRCast_Data/models/MediaPipe。エディターなら None。"""
     data = player_data_dir()
     if data is None:
         return None
-    return data / "models" / "GEM-X"
+    return data / "models" / "MediaPipe"
 
 
 def model_dir(explicit):
@@ -140,7 +120,7 @@ def model_dir(explicit):
     if explicit:
         return Path(explicit)
     root = os.environ.get("LOCALAPPDATA") or str(Path.home())
-    return Path(root) / "VRCast" / "models" / "GEM-X"
+    return Path(root) / "VRCast" / "models" / "MediaPipe"
 
 
 def python_root():
@@ -344,13 +324,7 @@ def log(level, message):
 
 # 画面に出す短い名前。パスそのものは出さない
 LABELS = {
-    "weights/body_s240000.ckpt": "体の姿勢",
-    "weights/body_config.json": "体の設定",
-    "weights/yolox_humanart.onnx": "人の検出",
-    "soma/SOMA_neutral.npz": "体の形",
-    "soma/SOMA_template_rig.usda": "体の骨格",
-    "soma/SOMA_procedural_transforms.json": "体の補正",
-    "soma/correctives_model.pt": "体の補正モデル",
+    "models/pose_landmarker_heavy.task": "MediaPipe BlazePose GHUM Heavy",
     "models/hand_landmarker.task": "MediaPipe の手・指",
 }
 
@@ -625,14 +599,6 @@ def extract_onnx(archive_path, destination):
             shutil.copyfileobj(source, output)
 
 
-# CUDA 12.6 の組。上から試し、この Python に wheel があるものを入れる。
-# GEM は torch 2.10 以上 3 未満。既定の Python 3.15 には 2.10 の wheel が無く、2.14 だけがある。
-CUDA_TORCH = (
-    ("torch==2.14.1+cu126", "torchvision==0.29.1+cu126"),
-    ("torch==2.10.0+cu126", "torchvision==0.25.0+cu126"),
-)
-
-
 def ensure_camera_packages():
     """プレビューに必要な OpenCV と、カメラ一覧用の pygrabber を今の Python へ入れる。"""
     missing = []
@@ -650,35 +616,27 @@ def ensure_camera_packages():
     run_checked(pip_command(sys.executable, "install", *missing))
 
 
-def install_cuda_torch(python):
-    """この Python で取れる CUDA 版 PyTorch を入れる。どれも無ければ失敗させる。"""
-    index = "https://download.pytorch.org/whl/cu126"
-    for packages in CUDA_TORCH:
-        progress(_state["index"], _state["count"], "PyTorch を取得しています", force=True)
-        code = stream_command(pip_command(python, "install", *packages, "--index-url", index))
-        if code == 0:
-            log("INFO", " ".join(packages))
-            return
-    raise RuntimeError("torch_unavailable")
-
-
 def environment_imports(python):
-    """取得に必要な部品が、その python で既に入っていれば True。"""
+    """MediaPipe Heavy とカメラ用の最小環境が使える状態なら True。"""
     if python is None or not Path(python).exists():
         return False
     completed = subprocess.run(
         [str(python), "-c", (
-            "import torch, cv2, onnxruntime, mediapipe; "
-            "from importlib.metadata import version; "
+            "import cv2, pygrabber, mediapipe; "
             "from packaging.version import Version; "
-            "assert Version(mediapipe.__version__) >= Version('1.4.0'); "
-            "assert version('onnxruntime-gpu')"
+            "assert Version(mediapipe.__version__) >= Version('1.4.0')"
         )],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,
     )
     return completed.returncode == 0
+
+
+def environment_ready(python):
+    """軽量環境への切替と、MediaPipe import の両方が終わっていれば True。"""
+    marker = Path(python).parent.parent / "mediapipe-fbt-v1.complete" if python else None
+    return marker is not None and marker.exists() and environment_imports(python)
 
 
 def saved_files(root):
@@ -703,21 +661,24 @@ def file_matches(path, record):
 
 
 def ensure_environment(root):
-    """仮想環境を作り、CUDA 版 PyTorch のあと GEM を入れる。render extra は入れない。"""
+    """MediaPipe Tasks とカメラ用の軽量環境を準備する。"""
     python = venv_python()
     index = _state["index"]
     count = _state["count"]
     source = Path(root) / "src" / "GEM-X"
-    # 再起動のあとに取得を押しても、入っている環境を最初から落とさない
-    if environment_imports(python) and ((source / "pyproject.toml").exists() or (source / "setup.py").exists()):
+    marker = Path(python).parent.parent / "mediapipe-fbt-v1.complete"
+    if environment_ready(python):
+        if _inside(source, root) and source.exists():
+            progress(index, count, "旧姿勢モデルのソースを削除しています", force=True)
+            shutil.rmtree(source)
         progress(index, count, "Python の環境は準備済みです", force=True)
-        log("INFO", "python environment already ready")
+        log("INFO", "MediaPipe Python environment already ready")
         return python
     if not python.exists():
         _minor, base = base_python()
         if base is None:
             raise RuntimeError("python_unsupported")
-        log("INFO", "creating the GEM-X virtual environment")
+        log("INFO", "creating the MediaPipe tracking virtual environment")
         progress(index, count, "Python の環境を作っています", force=True)
         run_checked([str(base), "-m", "venv", str(python.parent.parent)])
     if venv_minor(python) not in SUPPORTED_MINORS:
@@ -726,27 +687,36 @@ def ensure_environment(root):
     run_checked(pip_command(python, "install", "--upgrade", "pip"))
     # 更新後の pip は raw を知っているので、次の取得から割合を出す
     _raw_progress.pop(os.path.normcase(str(python)), None)
-    # カメラは PyTorch が無くても開く。先に入れて、取得が途中で止まってもプレビューは動くようにする
-    progress(index, count, "カメラ用のパッケージを入れています", force=True)
-    run_checked(pip_command(python, "install", "opencv-python>=4.8,<5", "pygrabber>=0.2"))
-    # GEM を入れる前に CUDA 版を入れる（後から CPU 版で上書きされないようにする）
-    install_cuda_torch(python)
-    progress(index, count, "追加のパッケージを入れています", force=True)
-    run_checked(pip_command(python, "install", "huggingface_hub", "onnxruntime>=1.20,<2", "mediapipe>=1.4,<2"))
-    if not (source / "pyproject.toml").exists() and not (source / "setup.py").exists():
-        source.parent.mkdir(parents=True, exist_ok=True)
-        progress(index, count, "GEM-X を取得しています", force=True)
-        run_checked(["git", "clone", "--depth", "1", "https://github.com/NVlabs/GEM-X.git", str(source)])
-    # Body Pose 用の追加依存は仮想環境内に留める。Hand は小さな MediaPipe task を使う。
-    progress(index, count, "GEM-X を入れています", force=True)
-    run_checked(pip_command(python, "install", "-e", ".[video]"), cwd=str(source))
-    # GEM-X の video extra は CPU 版 ORT を依存に持つため、CUDA 版を最後に入れる。
-    # 1.20 は CUDA 12.x / cuDNN 9 で、cu126 PyTorch の DLL preload と組み合わせられる。
-    # Python 3.14 は 1.20 の wheel 対象外なので CUDA 12.8 対応系列を使う。
-    ort_gpu = "onnxruntime-gpu>=1.26,<1.27" if venv_minor(python) == 14 else "onnxruntime-gpu>=1.20,<1.21"
-    progress(index, count, "GPU 推論パッケージを準備しています", force=True)
-    run_checked(pip_command(python, "uninstall", "-y", "onnxruntime", "onnxruntime-gpu"))
-    run_checked(pip_command(python, "install", "--upgrade", ort_gpu, "mediapipe>=1.4,<2"))
+    # 専用 venv 内の大きな GEM-X / CUDA パッケージを一度だけ外し、ディスクを戻す。
+    if not marker.exists():
+        installed = subprocess.run(
+            [str(python), "-m", "pip", "list", "--format=json"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+        if installed.returncode == 0:
+            try:
+                packages = json.loads(installed.stdout)
+            except json.JSONDecodeError:
+                packages = []
+            obsolete = [
+                package.get("name", "") for package in packages
+                if package.get("name", "").lower().replace("_", "-").startswith((
+                    "torch", "torchvision", "torchaudio", "triton", "nvidia-",
+                    "onnxruntime", "huggingface-hub", "gem-x",
+                ))
+            ]
+            if obsolete:
+                progress(index, count, "旧GEM-X / CUDA Python パッケージを削除しています", force=True)
+                run_checked(pip_command(python, "uninstall", "-y", *obsolete))
+
+    progress(index, count, "MediaPipe とカメラ用パッケージを入れています", force=True)
+    run_checked(pip_command(python, "install", "opencv-python>=4.8,<5", "pygrabber>=0.2", "mediapipe>=1.4,<2"))
+    if not marker.exists():
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("MediaPipe FBT v1\n", encoding="utf-8")
+
+    if _inside(source, root) and source.exists():
+        progress(index, count, "旧GEM-X ソースを削除しています", force=True)
+        shutil.rmtree(source)
     return python
 
 
@@ -761,7 +731,8 @@ def install(explicit_dir):
     total = len(FILES) + 1
     progress(1, total, "取得済みか確認しています", force=True)
     # モデルも Python も揃っていれば、ここで終わる（ファイルは落とさない）
-    if verify(explicit_dir)[0] and environment_imports(venv_python()):
+    if verify(explicit_dir)[0] and environment_ready(venv_python()):
+        cleanup_legacy_model_cache(root)
         progress(total, total, "取得済みです", "100%", force=True)
         log("INFO", "model install already complete")
         return 0
@@ -803,14 +774,26 @@ def install(explicit_dir):
             obsolete.unlink(missing_ok=True)
         except OSError as error:
             log("WARN", f"could not remove obsolete model {relative}: {error}")
-    for directory in (root / "soma" / "MHR",):
+    for directory in (root / "soma" / "MHR", root / "soma", root / "weights"):
         try:
             directory.rmdir()
         except OSError:
             pass
     progress(total, total, "取得が完了しました", "100%", force=True)
     log("INFO", "model install finished")
+    cleanup_legacy_model_cache(root)
     return 0
+
+
+def cleanup_legacy_model_cache(root):
+    """新しいモデルが揃った後、同じ models フォルダー内の旧キャッシュを削除する。"""
+    legacy_root = Path(root).parent / "GEM-X"
+    if legacy_root.resolve() != Path(root).resolve() and _inside(legacy_root, Path(root).parent) and legacy_root.exists():
+        try:
+            shutil.rmtree(legacy_root)
+            log("INFO", "removed the previous GEM-X model cache")
+        except OSError as error:
+            log("WARN", f"could not remove previous GEM-X model cache: {error}")
 
 
 def verify(explicit_dir):
@@ -830,10 +813,7 @@ def verify(explicit_dir):
         if not path.exists() or not expected or sha256_file(path) != expected:
             return False, "model_corrupt"
     required = (
-        "weights/body_s240000.ckpt",
-        "weights/body_config.json",
-        "weights/yolox_humanart.onnx",
-        "soma/SOMA_neutral.npz",
+        "models/pose_landmarker_heavy.task",
         "models/hand_landmarker.task",
     )
     for relative in required:

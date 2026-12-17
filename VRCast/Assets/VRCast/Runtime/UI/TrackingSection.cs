@@ -1595,14 +1595,24 @@ namespace VRCast.UI
         /// </summary>
         private static string DescribeFbtProgress(string message)
         {
+            if (message.StartsWith("MediaPipe: initializing BlazePose GHUM Heavy", StringComparison.Ordinal))
+            {
+                return Loc.T("Loading BlazePose GHUM Heavy", "BlazePose GHUM Heavy を読み込んでいます",
+                    "BlazePose GHUM Heavy 불러오는 중", "正在加载 BlazePose GHUM Heavy", "正在載入 BlazePose GHUM Heavy")
+                    + message.Substring("MediaPipe: initializing BlazePose GHUM Heavy".Length);
+            }
+
+            if (message.StartsWith("First frame:", StringComparison.Ordinal))
+            {
+                return Loc.T("Preparing first frame", "初回フレームを処理しています",
+                    "첫 프레임 처리 중", "正在处理第一帧", "正在處理第一幀")
+                    + message.Substring("First frame:".Length);
+            }
+
             switch (message)
             {
-                case "Python: importing PyTorch":
-                    return Loc.T("Importing PyTorch", "PyTorch を読み込んでいます", "PyTorch 불러오는 중", "正在加载 PyTorch", "正在載入 PyTorch");
-                case "Python: importing MediaPipe":
+                case "Python: importing MediaPipe Tasks":
                     return Loc.T("Importing MediaPipe", "MediaPipe を読み込んでいます", "MediaPipe 불러오는 중", "正在加载 MediaPipe", "正在載入 MediaPipe");
-                case "Python: importing GEM-X model runtime":
-                    return Loc.T("Importing the pose runtime", "姿勢モデルを読み込んでいます", "포즈 런타임 불러오는 중", "正在加载姿态运行库", "正在載入姿態執行環境");
                 default:
                     return message;
             }
@@ -1686,12 +1696,9 @@ namespace VRCast.UI
         /// </summary>
         private static void DrawFbtLicenseLinks()
         {
-            LicenseLink("NVIDIA Open Model License",
-                "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/");
             LicenseLink("Apache-2.0", "https://www.apache.org/licenses/LICENSE-2.0");
-            LicenseLink("SOMA-X", "https://huggingface.co/nvidia/SOMA-X");
-            LicenseLink("HumanArt", "https://github.com/open-mmlab/mmpose/blob/main/LICENSE");
-            LicenseLink("MediaPipe Hand Landmarker", "https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE");
+            LicenseLink("MediaPipe BlazePose GHUM 3D", "https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker");
+            LicenseLink("MediaPipe Hand Landmarker", "https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker");
         }
 
         /// <summary>

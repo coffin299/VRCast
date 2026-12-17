@@ -1,6 +1,6 @@
-"""実験的な全身トラッキングの Sidecar。
+"""MediaPipe BlazePose GHUM Heavy を使う全身トラッキング Sidecar。
 
-カメラを 1 台開き、（モデルがあるとき）GEM-X の姿勢を 127.0.0.1 へ送る。
+カメラを 1 台開き、（モデルがあるとき）MediaPipe の姿勢を 127.0.0.1 へ送る。
 VRCast 本体が落ちてもこのプロセスは独立で、親が終了したら自分も終了する。
 """
 
@@ -237,6 +237,7 @@ def run_camera(args):
                     frame_id += 1
                     payload = json.dumps({
                         "version": 1,
+                        "model": "mediapipe_blazepose",
                         "frame_id": frame_id,
                         "timestamp_ns": str(stamp_ns),
                         "inference_time_ms": infer_ms,
@@ -300,7 +301,7 @@ def current_status(args, model, device, motion, input_fps, infer_fps, infer_ms, 
 
 def main():
     """一覧、取得、カメラの入り口。"""
-    # 3.15 には onnxruntime が無い。対応する版で同じ引数をやり直してから続ける
+    # MediaPipe Tasks の wheel が使える Python へ切り替えてから引数を処理する。
     switched = relaunch_if_needed()
     if switched is not None:
         return switched

@@ -25,6 +25,7 @@ namespace VRCast.Tracking
     public sealed class FbtFrameMessage
     {
         public int version;
+        public string model;
         public int frame_id;
         public string timestamp_ns;
         public float inference_time_ms;
@@ -75,6 +76,7 @@ namespace VRCast.Tracking
     /// </summary>
     public sealed class FbtFrame
     {
+        public string Model;
         public int FrameId;
         public long TimestampNs;
         public float InferenceMilliseconds;

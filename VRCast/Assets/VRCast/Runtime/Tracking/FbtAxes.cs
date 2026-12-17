@@ -3,7 +3,7 @@ using UnityEngine;
 namespace VRCast.Tracking
 {
     /// <summary>
-    /// GEM のカメラ座標を Unity の座標へ変える唯一の場所。
+    /// Sidecar のカメラ座標を Unity の座標へ変える唯一の場所。
     /// 初期の仮定は、OpenCV（X 右、Y 下、Z 前）の Y と Z を反転する。
     /// 実機で前後や上下が逆なら、この変換だけを直す。
     /// </summary>

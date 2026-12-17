@@ -154,6 +154,7 @@ namespace VRCast.Tracking
 
             frame = new FbtFrame
             {
+                Model = message.model ?? string.Empty,
                 FrameId = message.frame_id,
                 TimestampNs = timestamp,
                 InferenceMilliseconds = message.inference_time_ms,
