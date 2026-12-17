@@ -55,6 +55,7 @@ namespace VRCast.Tracking
         private Vector3 _writtenHipsPosition;
         private Vector3 _targetHipOffset;
         private bool _hasHipOffset;
+        private Quaternion _bodyYaw = Quaternion.identity;
         private int _lastFrame = -1;
         private bool _applied;
         private float _weight;
@@ -176,6 +177,31 @@ namespace VRCast.Tracking
             }
 
             Array.Clear(_drive, 0, _drive.Length);
+            _bodyYaw = Quaternion.identity;
+            if (points.TryGetValue("left_shoulder", out Vector3 leftShoulder)
+                && points.TryGetValue("right_shoulder", out Vector3 rightShoulder))
+            {
+                Vector3 lateral = leftShoulder - rightShoulder;
+                lateral = new Vector3(-lateral.x, 0f, -lateral.z);
+                if (lateral.sqrMagnitude > 0.0025f)
+                {
+                    Vector3 forward = Vector3.Cross(Vector3.up, lateral.normalized).normalized;
+                    _bodyYaw = Quaternion.FromToRotation(Vector3.forward, forward);
+                }
+            }
+
+            float bodyPixelHeight = 0f;
+            bool hasBodyHead = pixels.TryGetValue("head", out Vector2 bodyHead);
+            bool hasBodyLeftFoot = pixels.TryGetValue("left_foot", out Vector2 bodyLeftFoot);
+            bool hasBodyRightFoot = pixels.TryGetValue("right_foot", out Vector2 bodyRightFoot);
+            if (hasBodyHead && (hasBodyLeftFoot || hasBodyRightFoot))
+            {
+                float footY = hasBodyLeftFoot && hasBodyRightFoot
+                    ? (bodyLeftFoot.y + bodyRightFoot.y) * 0.5f
+                    : hasBodyLeftFoot ? bodyLeftFoot.y : bodyRightFoot.y;
+                bodyPixelHeight = Mathf.Abs(footY - bodyHead.y);
+            }
+
             foreach (Segment segment in Segments)
             {
                 int bone = (int)segment.Bone;
@@ -192,12 +218,26 @@ namespace VRCast.Tracking
                     continue;
                 }
 
-                // MediaPipe world Z is negative toward the camera; Unity avatar forward is +Z.
-                // X is mirrored into the avatar's local Humanoid basis; anatomical role names stay intact.
-                // Never infer yaw from hip-origin data.
-                Vector3 targetDirection = new Vector3(-sourceDirection.x, sourceDirection.y, -sourceDirection.z).normalized;
+                Vector3 targetDirection;
+                if (bodyPixelHeight > 8f && pixels.TryGetValue(segment.Start, out Vector2 startPixel)
+                    && pixels.TryGetValue(segment.End, out Vector2 endPixel))
+                {
+                    // Match the camera projection first, with MediaPipe world depth supplying the third axis.
+                    float metresPerPixel = _settings.experimentalFbtUserHeight / bodyPixelHeight;
+                    targetDirection = new Vector3(
+                        -(endPixel.x - startPixel.x) * metresPerPixel,
+                        -(endPixel.y - startPixel.y) * metresPerPixel,
+                        -sourceDirection.z).normalized;
+                }
+                else
+                {
+                    // MediaPipe world Z is negative toward camera; Unity avatar forward is +Z.
+                    targetDirection = new Vector3(-sourceDirection.x, sourceDirection.y, -sourceDirection.z).normalized;
+                }
+
                 Quaternion swing = Quaternion.FromToRotation(restDirection, targetDirection);
-                _targetRootRotations[bone] = swing * _restRootRotations[bone];
+                _targetRootRotations[bone] = (segment.Bone == HumanBodyBones.Hips ? _bodyYaw : Quaternion.identity)
+                    * swing * _restRootRotations[bone];
                 _drive[bone] = true;
             }
 
