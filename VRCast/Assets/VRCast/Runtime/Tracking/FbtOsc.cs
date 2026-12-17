@@ -2,6 +2,7 @@ using System;
 using System.Net.Sockets;
 using System.Text;
 using UnityEngine;
+using VRCast.Core;
 
 namespace VRCast.Tracking
 {
