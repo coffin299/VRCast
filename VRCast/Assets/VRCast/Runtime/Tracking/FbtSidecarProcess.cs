@@ -60,6 +60,42 @@ namespace VRCast.Tracking
             {
                 _parentPid = current.Id;
             }
+
+            // 取得済みかはメモリに残らない。ファイルが揃っていれば、再起動後も「未開始」にしない
+            if (ModelsReady())
+            {
+                Status = "Installed";
+            }
+        }
+
+        /// <summary>
+        /// マニフェストと、体の推定に必要なファイルがあるか。中身の照合は取得側が行う。
+        /// </summary>
+        private static bool ModelsReady()
+        {
+            string root = ModelDirectory();
+            if (!File.Exists(Path.Combine(root, "manifest.json")))
+            {
+                return false;
+            }
+
+            string[] required =
+            {
+                "weights/body_s240000.ckpt",
+                "weights/body_config.json",
+                "weights/yolox_humanart.onnx",
+                "soma/SOMA_neutral.npz",
+            };
+            foreach (string relative in required)
+            {
+                string path = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
+                if (!File.Exists(path))
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         /// <summary>
@@ -165,7 +201,9 @@ namespace VRCast.Tracking
                 StopProcess();
             }
 
-            if (_process == null && Time.unscaledTime >= _nextStart)
+            // 同梱トラッカーがカメラを離した直後は、デバイスがまだ空かない
+            if (_process == null && Time.unscaledTime >= _nextStart
+                && Time.unscaledTime >= TrackerProcess.CameraReleasedAt + TrackerProcess.CameraReleaseDelay)
             {
                 StartPython(CameraArguments(), key);
             }
@@ -227,6 +265,41 @@ namespace VRCast.Tracking
             _poseThread = new Thread(ReadPose) { IsBackground = true, Name = "FbtPose" };
             _previewThread.Start();
             _poseThread.Start();
+        }
+
+        /// <summary>
+        /// 全身トラッキングが開いているカメラをすぐ閉じる。トラッキングタブの方式へ戻すときに呼ぶ。
+        /// モデル取得中は止めない。
+        /// </summary>
+        public void ReleaseCamera()
+        {
+            if (IsInstalling)
+            {
+                return;
+            }
+
+            StopNetwork();
+            if (_process == null)
+            {
+                return;
+            }
+
+            try
+            {
+                if (!_process.HasExited)
+                {
+                    _process.Kill();
+                }
+            }
+            catch (Exception error)
+            {
+                VRCastLog.Warning(LogCategory, error.Message);
+            }
+
+            _process.Dispose();
+            _process = null;
+            _mode = string.Empty;
+            TrackerProcess.MarkCameraReleased();
         }
 
         private void StopProcess()
@@ -562,31 +635,6 @@ namespace VRCast.Tracking
             return "--install --model-dir \"" + ModelDirectory() + "\"";
         }
 
-        public void RefreshCameras()
-        {
-            string python = PythonExecutable();
-            string script = ScriptPath();
-            if (python == null || !File.Exists(script))
-            {
-                Status = python == null ? "python_missing" : "script_missing";
-                return;
-            }
-
-            bool launcher = Path.GetFileName(python).Equals("py.exe", StringComparison.OrdinalIgnoreCase);
-            string args = (launcher ? "-3 " : string.Empty) + "\"" + script + "\" -l 1";
-            try
-            {
-                NativeProcess list = NativeProcess.Start(python, args, Path.GetDirectoryName(script), Encoding.UTF8, OnLine);
-                list.WaitForExit(15000);
-                list.WaitForOutput(2000);
-                list.Dispose();
-            }
-            catch (Exception error)
-            {
-                VRCastLog.Warning(LogCategory, error.Message);
-            }
-        }
-
         private string PythonExecutable()
         {
             if (!string.IsNullOrWhiteSpace(_settings.experimentalFbtPython) && File.Exists(_settings.experimentalFbtPython))
@@ -594,21 +642,23 @@ namespace VRCast.Tracking
                 return _settings.experimentalFbtPython;
             }
 
-            string root = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VRCast", "python");
-            foreach (int minor in new[] { 12, 13, 11, 14, 10 })
+            // アプリでは VRCast_Data/python を先に見る。無いときは以前の %LOCALAPPDATA% を使う
+            foreach (string root in PythonRoots())
             {
-                string preferred = Path.Combine(root, "gem-x-" + minor, "Scripts", "python.exe");
-                if (IsSupportedVenv(preferred))
+                foreach (int minor in new[] { 12, 13, 11, 14, 10 })
                 {
-                    return preferred;
+                    string preferred = Path.Combine(root, "gem-x-" + minor, "Scripts", "python.exe");
+                    if (IsSupportedVenv(preferred))
+                    {
+                        return preferred;
+                    }
                 }
-            }
 
-            string legacy = Path.Combine(root, "gem-x", "Scripts", "python.exe");
-            if (IsSupportedVenv(legacy))
-            {
-                return legacy;
+                string legacy = Path.Combine(root, "gem-x", "Scripts", "python.exe");
+                if (IsSupportedVenv(legacy))
+                {
+                    return legacy;
+                }
             }
 
             foreach (string installed in InstalledPythonExecutables())
@@ -620,6 +670,20 @@ namespace VRCast.Tracking
             }
 
             return PyLauncher();
+        }
+
+        /// <summary>
+        /// 仮想環境を探す親フォルダ。ビルドしたアプリは VRCast_Data/python が先。
+        /// </summary>
+        private static IEnumerable<string> PythonRoots()
+        {
+            if (!Application.isEditor)
+            {
+                yield return Path.Combine(Application.dataPath, "python");
+            }
+
+            yield return Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VRCast", "python");
         }
 
         /// <summary>

@@ -52,10 +52,14 @@ def camera_names():
 
 
 def list_cameras():
-    """番号と名前を 1 行ずつ出す。"""
-    ensure_camera_packages()
+    """番号と名前を 1 行ずつ出す。ここではパッケージを入れない（入れると一覧が止まる）。"""
+    try:
+        names = camera_names()
+    except Exception as error:
+        log("ERROR", f"camera_list_failed: {error}")
+        return
     print("Available cameras:", flush=True)
-    for index, name in enumerate(camera_names()):
+    for index, name in enumerate(names):
         print(f"{index}: {name}", flush=True)
 
 

@@ -16,7 +16,7 @@ using VRCast.Tracking;
 namespace VRCast.UI
 {
     /// <summary>
-    /// IMGUI の操作パネル。左のタブ（はじめに / クイック設定 / サポート / アバター・オブジェクト・シェイプキー / 顔・表情・体・ポーズ・トラッキング /
+    /// IMGUI の操作パネル。左のタブ（はじめに / クイック設定 / サポート / アバター・オブジェクト・シェイプキー / 顔・表情・体・ポーズ・トラッキング・全身トラッキング /
     /// 表示・グラフィック・出力 / 操作・連携・パフォーマンス・設定・情報 / パーフェクトシンク化）で表示するセクションを切り替え、
     /// 内容は縦スクロールする（タブ列も収まらなければ縦スクロール）。下部にはリセットボタン・動作状況を常に表示する。
     /// 画面に収まる高さに制限し、Tab キーで表示切替（隠している間は背景も透過）。
@@ -61,6 +61,7 @@ namespace VRCast.UI
             Face,
             Body,
             Tracking,
+            FullBody,
             Display,
             Graphics,
             Output,
@@ -908,6 +909,9 @@ namespace VRCast.UI
                 case Tab.Tracking:
                     _trackingSection.Draw();
                     break;
+                case Tab.FullBody:
+                    _trackingSection.DrawFullBody();
+                    break;
                 case Tab.Display:
                     _displaySection.Draw();
                     break;
@@ -960,6 +964,8 @@ namespace VRCast.UI
                     return Loc.T("Body & pose", "体・ポーズ", "몸·포즈", "身体·姿势", "身體·姿勢");
                 case Tab.Tracking:
                     return Loc.T("Tracking", "トラッキング", "트래킹", "追踪", "追蹤");
+                case Tab.FullBody:
+                    return Loc.T("Full-body tracking", "全身トラッキング", "전신 트래킹", "全身追踪", "全身追蹤");
                 case Tab.Display:
                     return Loc.T("Display", "表示", "표시", "显示", "顯示");
                 case Tab.Graphics:

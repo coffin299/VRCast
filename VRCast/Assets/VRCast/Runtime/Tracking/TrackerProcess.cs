@@ -398,6 +398,33 @@ namespace VRCast.Tracking
         }
 
         /// <summary>
+        /// DirectShow のカメラ一覧を、同梱の MediaPipe トラッカーでバックグラウンド取得する。
+        /// 実験的 FBT のカメラ番号は、この一覧と同じ順。画面は止めない。
+        /// </summary>
+        public void RefreshDirectShowCameras()
+        {
+            if (IsListing)
+            {
+                return;
+            }
+
+            // 全身トラッキングは OpenCV の DirectShow 順。同梱 MediaPipe の一覧がそれと一致する
+            string path = null;
+            if (_bundledPaths.TryGetValue(TrackingSource.MediaPipe, out string mediaPipe) && File.Exists(mediaPipe ?? string.Empty))
+            {
+                path = mediaPipe;
+            }
+            else if (!TryGetExecutable(out path))
+            {
+                return;
+            }
+
+            IsListing = true;
+            Status = "Listing cameras...";
+            Task.Run(() => ListCameras(path, true));
+        }
+
+        /// <summary>
         /// 起動中なら終了し、すぐに起動し直す（カメラ・ポート変更時や手動の再起動）。
         /// </summary>
         public void Restart()
@@ -434,6 +461,27 @@ namespace VRCast.Tracking
         /// </summary>
         public bool Paused { get; set; }
 
+        // カメラを離した時刻。全身トラッキングも同梱トラッカーも、このあいだは開き直さない
+        public const float CameraReleaseDelay = 0.4f;
+        public static float CameraReleasedAt { get; private set; } = -999f;
+
+        /// <summary>
+        /// カメラを離した時刻を記録する。開いていた側が閉じたときにも呼ぶ。
+        /// </summary>
+        public static void MarkCameraReleased()
+        {
+            CameraReleasedAt = Time.unscaledTime;
+        }
+
+        /// <summary>
+        /// 今開いているカメラをすぐ閉じる。全身トラッキングへ渡すとき、一覧の前に呼ぶ。
+        /// </summary>
+        public void ReleaseCamera()
+        {
+            StopProcess();
+            MarkCameraReleased();
+        }
+
         private void Update()
         {
             // 未初期化なら何もしない
@@ -465,7 +513,7 @@ namespace VRCast.Tracking
             {
                 if (IsRunning)
                 {
-                    StopProcess();
+                    ReleaseCamera();
                     VRCastLog.Info(LogCategory, "Experimental full-body tracking is using the camera; tracker stopped");
                 }
 
@@ -498,7 +546,8 @@ namespace VRCast.Tracking
             {
                 Monitor();
             }
-            else if (!IsListing && Time.unscaledTime >= _nextStartTime)
+            else if (!IsListing && Time.unscaledTime >= _nextStartTime
+                && Time.unscaledTime >= CameraReleasedAt + CameraReleaseDelay)
             {
                 StartTracker();
             }

@@ -134,13 +134,21 @@ def version_supported(info=None):
     return info[0] == 3 and info[1] in SUPPORTED_MINORS
 
 
-def player_model_dir():
-    """ビルドしたアプリなら VRCast_Data/models/GEM-X。エディターのスクリプトなら None。"""
+def player_data_dir():
+    """ビルドしたアプリなら VRCast_Data。エディターのスクリプトなら None。"""
     here = Path(__file__).resolve()
     if here.parent.name != "GemXSidecar" or here.parent.parent.name != "StreamingAssets":
         return None
     data = here.parent.parent.parent
     if not data.name.endswith("_Data"):
+        return None
+    return data
+
+
+def player_model_dir():
+    """ビルドしたアプリなら VRCast_Data/models/GEM-X。エディターのスクリプトなら None。"""
+    data = player_data_dir()
+    if data is None:
         return None
     return data / "models" / "GEM-X"
 
@@ -157,9 +165,21 @@ def model_dir(explicit):
 
 
 def python_root():
-    """仮想環境の親。モデルとは別に、ユーザーのアプリデータへ置く。"""
+    """仮想環境の親。アプリでは VRCast_Data/python。エディターでは %LOCALAPPDATA%。"""
+    data = player_data_dir()
+    if data is not None:
+        return data / "python"
     root = os.environ.get("LOCALAPPDATA") or str(Path.home())
     return Path(root) / "VRCast" / "python"
+
+
+def _inside(path, root):
+    """path が root の中なら True。"""
+    try:
+        Path(path).resolve().relative_to(Path(root).resolve())
+        return True
+    except (ValueError, OSError):
+        return False
 
 
 def venv_python_for(minor):
@@ -213,9 +233,9 @@ def base_python():
 
 
 def venv_python():
-    """パッケージを入れる python.exe。いまのプロセスが対応版の仮想環境ならそれを使う。"""
+    """パッケージを入れる python.exe。アプリでは VRCast_Data の仮想環境を優先する。"""
     current = Path(sys.executable)
-    if version_supported() and venv_minor(current) in SUPPORTED_MINORS:
+    if version_supported() and venv_minor(current) in SUPPORTED_MINORS and _inside(current, python_root()):
         return current
     for minor in SUPPORTED_MINORS:
         candidate = venv_python_for(minor)
@@ -294,15 +314,26 @@ def _job_killing_children():
 
 
 def relaunch_if_needed():
-    """3.15 などで起動されたら、対応する版の仮想環境で同じ引数をやり直す。
+    """対応外の Python、または別の場所の仮想環境なら、アプリの隣の環境で同じ引数をやり直す。
 
     やり直したときはその終了コード。このプロセスで続けてよいときは None。
+    置き場所がまだ無く、今の Python が使えるときは、モデル取得のときだけ作り直す。
     出力はそのまま親（VRCast）へ渡す。
     """
-    if version_supported():
+    target = venv_python()
+    current = Path(sys.executable)
+    try:
+        same = target.exists() and os.path.normcase(str(target.resolve())) == os.path.normcase(str(current.resolve()))
+    except OSError:
+        same = False
+    # 今の Python が使えるなら、モデル取得のときだけアプリの隣の環境へ移す
+    # （カメラ起動のたびに空の環境へ乗り換えると、その場で落ちる）
+    if version_supported() and (same or "--install" not in sys.argv):
         return None
     minor, base = base_python()
     if base is None:
+        if version_supported():
+            return None
         log("ERROR", "python_unsupported")
         return 4
     python = venv_python_for(minor)
@@ -662,11 +693,51 @@ def install_cuda_torch(python):
     raise RuntimeError("torch_unavailable")
 
 
+def environment_imports(python):
+    """取得に必要な部品が、その python で既に入っていれば True。"""
+    if python is None or not Path(python).exists():
+        return False
+    completed = subprocess.run(
+        [str(python), "-c", "import torch, cv2, onnxruntime"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    return completed.returncode == 0
+
+
+def saved_files(root):
+    """前回のマニフェスト。無い・壊れているときは空。"""
+    path = Path(root) / "manifest.json"
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    files = data.get("files")
+    return files if isinstance(files, dict) else {}
+
+
+def file_matches(path, record):
+    """マニフェストの SHA-256 と一致するファイルなら、取り直さない。"""
+    expected = record.get("sha256") if isinstance(record, dict) else None
+    if not expected or not path.exists() or path.stat().st_size <= 0:
+        return False
+    return sha256_file(path) == expected
+
+
 def ensure_environment(root):
     """仮想環境を作り、CUDA 版 PyTorch のあと GEM を入れる。render extra は入れない。"""
     python = venv_python()
     index = _state["index"]
     count = _state["count"]
+    source = Path(root) / "src" / "GEM-X"
+    # 再起動のあとに取得を押しても、入っている環境を最初から落とさない
+    if environment_imports(python) and ((source / "pyproject.toml").exists() or (source / "setup.py").exists()):
+        progress(index, count, "Python の環境は準備済みです", force=True)
+        log("INFO", "python environment already ready")
+        return python
     if not python.exists():
         _minor, base = base_python()
         if base is None:
@@ -687,7 +758,6 @@ def ensure_environment(root):
     install_cuda_torch(python)
     progress(index, count, "追加のパッケージを入れています", force=True)
     run_checked(pip_command(python, "install", "huggingface_hub", "onnxruntime>=1.20,<2"))
-    source = Path(root) / "src" / "GEM-X"
     if not (source / "pyproject.toml").exists() and not (source / "setup.py").exists():
         source.parent.mkdir(parents=True, exist_ok=True)
         progress(index, count, "GEM-X を取得しています", force=True)
@@ -707,13 +777,27 @@ def install(explicit_dir):
     (root / "LICENSE-NOTICES.txt").write_text(NOTICE, encoding="utf-8")
     _report = True
     total = len(FILES) + 1
+    progress(1, total, "取得済みか確認しています", force=True)
+    # モデルも Python も揃っていれば、ここで終わる（ファイルは落とさない）
+    if verify(explicit_dir)[0] and environment_imports(venv_python()):
+        progress(total, total, "取得済みです", "100%", force=True)
+        log("INFO", "model install already complete")
+        return 0
     progress(1, total, "Python の環境を準備しています", force=True)
     ensure_environment(root)
     manifest = {"files": {}}
+    previous = saved_files(root)
     for index, (relative, url, license_name, zipped) in enumerate(FILES, start=2):
         name = label_of(relative)
         progress(index, total, name, force=True)
         destination = root / relative
+        key = relative.replace("\\", "/")
+        # 前回の SHA-256 と一致するファイルは落とさない
+        if file_matches(destination, previous.get(key)):
+            progress(index, total, name, "取得済み", force=True)
+            manifest["files"][key] = previous[key]
+            log("INFO", f"already saved {relative}")
+            continue
         if zipped:
             archive = root / "weights" / "yolox_humanart.zip"
             download(url, archive)
@@ -723,7 +807,7 @@ def install(explicit_dir):
         else:
             download(url, destination)
         progress(index, total, name, "100%  確認しています", force=True)
-        manifest["files"][relative.replace("\\", "/")] = {
+        manifest["files"][key] = {
             "sha256": sha256_file(destination),
             "url": url,
             "license": license_name,

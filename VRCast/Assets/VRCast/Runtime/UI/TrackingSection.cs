@@ -45,6 +45,9 @@ namespace VRCast.UI
         private string _fbtOscPortInput = "9000";
         private bool _fbtLicenseAccepted;
 
+        // 実験的 FBT のカメラ一覧を、空のとき 1 回だけ取りに行く
+        private bool _fbtCamerasRequested;
+
         // ファイアウォール許可の実行中と結果（null = 未表示、空文字 = 成功、それ以外 = 失敗理由）
         private Task<string> _firewallPending;
         private bool _firewallHasResult;
@@ -187,9 +190,6 @@ namespace VRCast.UI
                 DrawHold();
                 DrawInputSource();
 
-                // 実験的な全身トラッキングは、以前の MediaPipe 全身があった入力元のすぐ下
-                DrawExperimentalFbt();
-
                 // 外部アプリ（併用を含む）は、接続に必要な IP アドレス・ポートを入力元のすぐ下に出す（見落とさないように）
                 TrackingSource network = TrackingSourceInfo.NetworkSourceOf(_settings.trackingSource);
                 if (network == TrackingSource.Vmc)
@@ -294,10 +294,16 @@ namespace VRCast.UI
                 var source = (TrackingSource)i;
                 GUILayout.BeginHorizontal();
 
-                // 選択中を OFF にはできない（どれか 1 つは必ず ON）
-                bool selected = _settings.trackingSource == source;
+                // 全身トラッキングがオンのあいだは、どの方式もオフに見える。選ぶと全身側はカメラを離す
+                bool selected = !_settings.experimentalFbtEnabled && _settings.trackingSource == source;
                 if (GUILayout.Toggle(selected, labels[i]) && !selected)
                 {
+                    if (_settings.experimentalFbtEnabled && _fbt != null)
+                    {
+                        _fbt.ReleaseCamera();
+                    }
+
+                    _settings.experimentalFbtEnabled = false;
                     _settings.trackingSource = source;
                 }
 
@@ -328,7 +334,15 @@ namespace VRCast.UI
                 "PC 부하는 이 PC의 CPU 부하 기준입니다 (MediaPipe는 절약, OpenSeeFace는 저부하 모드에서 낮아집니다)",
                 "电脑负载为本机 CPU 负载的参考（MediaPipe 在节能模式、OpenSeeFace 在低负载模式下会降低）",
                 "電腦負載為本機 CPU 負載的參考（MediaPipe 在節能模式、OpenSeeFace 在低負載模式下會降低）"));
-
+            if (_settings.experimentalFbtEnabled)
+            {
+                GuiControls.Hint(Loc.T(
+                    "Full-body tracking is on, so these methods are paused. Choosing one turns full-body tracking off and releases the camera.",
+                    "全身トラッキングがオンのため、これらの方式は止まっています。どれかを選ぶと全身トラッキングは止まり、カメラを離します。",
+                    "전신 트래킹이 켜져 있어 이 방식들은 멈춰 있습니다. 하나를 고르면 전신 트래킹이 꺼지고 카메라를 놓습니다.",
+                    "全身追踪已开启，因此这些方式已暂停。选择其中一项会关闭全身追踪并放开摄像头。",
+                    "全身追蹤已開啟，因此這些方式已暫停。選擇其中一項會關閉全身追蹤並放開攝影機。"));
+            }
         }
 
         private bool SourceNotesFit(string[] labels)
@@ -439,11 +453,19 @@ namespace VRCast.UI
                     "臉部來自 iPhone，手臂和手來自網路攝影機（MediaPipe）。iPhone 沒有資料時改用網路攝影機的臉部。"));
             }
 
+            // 全身トラッキングの OSC の直後に続くと、動きのなめらかさがその設定に見える。線で区切る
+            // （併用の説明文は、その直下に同じ線が付く）
+            if (!TrackingSourceInfo.IsHybrid(_settings.trackingSource))
+            {
+                GuiControls.Rule();
+            }
+
             DrawMotionSmoothing();
 
-            // トラッカーの動作は同梱の MediaPipe 版（併用を含む）のみ
+            // トラッカーの動作は同梱の MediaPipe 版（併用を含む）のみ。なめらかさと同じまとまり
             if (TrackingSourceInfo.BundledTrackerOf(_settings.trackingSource) == TrackingSource.MediaPipe)
             {
+                GuiControls.ContinueGroup();
                 DrawTrackerMode();
             }
 
@@ -1707,29 +1729,52 @@ namespace VRCast.UI
         }
 
         /// <summary>
-        /// 実験的な全身トラッキング。入力元のすぐ下。
+        /// 全身トラッキングタブ。カメラ・OSC・キャリブレーションはここだけ。
+        /// </summary>
+        public void DrawFullBody()
+        {
+            GuiControls.BeginCard(Loc.T(
+                "Full-body tracking", "全身トラッキング", "전신 트래킹", "全身追踪", "全身追蹤"));
+            DrawExperimentalFbt();
+            GuiControls.EndCard();
+        }
+
+        /// <summary>
+        /// 実験的な全身トラッキングの中身。トラッキングタブの方式とは同時にカメラを使わない。
         /// </summary>
         private void DrawExperimentalFbt()
         {
-            GuiControls.SubHeading(Loc.T(
-                "Experimental full-body tracking", "実験的な全身トラッキング", "실험적 전신 트래킹",
-                "实验性全身追踪", "實驗性全身追蹤"));
             GuiControls.Hint(Loc.T(
-                "Off by default. One webcam moves the body and fingers.",
-                "既定は OFF。Web カメラ 1 台で体と指を動かします。",
-                "기본은 꺼짐. 웹캠 1대로 몸과 손가락을 움직입니다.",
-                "默认关闭。一台网络摄像头驱动身体和手指。",
-                "預設關閉。一台網路攝影機驅動身體和手指。"));
+                "Off by default. One webcam moves the body and fingers. This cannot run together with a method on the Tracking tab.",
+                "既定は OFF。Web カメラ 1 台で体と指を動かします。トラッキングタブの方式とは同時に動きません。",
+                "기본은 꺼짐. 웹캠 1대로 몸과 손가락을 움직입니다. 트래킹 탭의 방식과는 동시에 움직이지 않습니다.",
+                "默认关闭。一台网络摄像头驱动身体和手指。不能与追踪标签页的方式同时使用。",
+                "預設關閉。一台網路攝影機驅動身體和手指。不能與追蹤分頁的方式同時使用。"));
             GuiControls.Hint(Loc.T(
                 "Review the licenses, then download the models onto this PC.",
                 "ライセンスを確認してから、モデルをこの PC へ取得します。",
                 "라이선스를 확인한 뒤 모델을 이 PC에 받습니다.",
                 "请先确认许可，再把模型下载到这台电脑。",
                 "請先確認授權，再把模型下載到這台電腦。"));
-            _settings.experimentalFbtEnabled = GUILayout.Toggle(
-                _settings.experimentalFbtEnabled,
+            bool fullBody = _settings.experimentalFbtEnabled;
+            bool nextFullBody = GUILayout.Toggle(
+                fullBody,
                 Loc.T("Enable experimental full-body tracking", "実験的な全身トラッキングを有効にする",
                     "실험적 전신 트래킹 사용", "启用实验性全身追踪", "啟用實驗性全身追蹤"));
+            if (nextFullBody != fullBody)
+            {
+                _settings.experimentalFbtEnabled = nextFullBody;
+                if (nextFullBody)
+                {
+                    // 同梱トラッカーがカメラを持ったままだと、こちらでは一覧も起動もできない
+                    _process.ReleaseCamera();
+                    _fbtCamerasRequested = false;
+                }
+                else if (_fbt != null)
+                {
+                    _fbt.ReleaseCamera();
+                }
+            }
             _fbtLicenseAccepted = GUILayout.Toggle(
                 _fbtLicenseAccepted,
                 Loc.T("I have reviewed the licenses", "ライセンスを確認した",
@@ -1826,34 +1871,68 @@ namespace VRCast.UI
 
         private void DrawFbtCamera()
         {
-            var names = new List<string>();
-            var indices = new List<int>();
-            foreach (string line in _fbt.Cameras)
+            // 同梱トラッカーがカメラを持っているあいだは一覧が空になる。離してから取る
+            bool cameraFree = !_process.IsRunning
+                && Time.unscaledTime >= TrackerProcess.CameraReleasedAt + TrackerProcess.CameraReleaseDelay;
+            bool waitForCamera = _settings.experimentalFbtEnabled && !cameraFree;
+            if (waitForCamera)
             {
-                int colon = line.IndexOf(':');
-                if (colon <= 0 || !int.TryParse(line.Substring(0, colon).Trim(), out int index))
-                {
-                    continue;
-                }
-
-                indices.Add(index);
-                names.Add(line.Substring(colon + 1).Trim());
+                GuiControls.Hint(Loc.T(
+                    "The other tracker is releasing the camera. The list appears after that.",
+                    "もう一方のトラッキングがカメラを離しています。離してから一覧を出します。",
+                    "다른 트래킹이 카메라를 놓고 있습니다. 놓은 뒤에 목록이 나옵니다.",
+                    "另一边的追踪正在放开摄像头。放开后才会显示列表。",
+                    "另一邊的追蹤正在放開攝影機。放開後才會顯示清單。"));
+            }
+            else if (!_fbtCamerasRequested && !_process.IsListing && _process.Cameras.Count == 0)
+            {
+                _fbtCamerasRequested = true;
+                _process.RefreshDirectShowCameras();
             }
 
-            int current = indices.IndexOf(_settings.experimentalFbtCameraIndex);
+            IReadOnlyList<string> cameras = _process.Cameras;
+            int current = TrackerProcess.ResolveCameraIndex(
+                cameras, _settings.experimentalFbtCamera, _settings.experimentalFbtCameraIndex);
             int selected = GuiControls.Selector(
                 Loc.T("Camera", "カメラ", "카메라", "相机", "相機"),
-                names, current, Loc.T("Not selected", "未選択", "선택 안 함", "未选择", "未選擇"));
-            if (selected != current && selected >= 0 && selected < indices.Count)
+                TrackerProcess.CameraDisplayNames(cameras), current, null);
+            if (selected != current && selected >= 0 && selected < cameras.Count
+                && !string.IsNullOrEmpty(cameras[selected]))
             {
-                _settings.experimentalFbtCameraIndex = indices[selected];
-                _settings.experimentalFbtCamera = names[selected];
+                _settings.experimentalFbtCamera = cameras[selected];
+                _settings.experimentalFbtCameraIndex = selected;
             }
 
-            if (GUILayout.Button(Loc.T("Refresh cameras", "カメラ一覧を更新", "카메라 목록 새로 고침", "刷新相机列表", "重新整理相機清單")))
+            if (TrackerProcess.IsLikelyUnusableCamera(_settings.experimentalFbtCamera))
             {
-                _fbt.RefreshCameras();
+                GuiControls.Hint(Loc.T(
+                    "This looks like a virtual or infrared camera, so your face will not be detected. Select your webcam.",
+                    "仮想カメラまたは赤外線カメラのようです。顔が認識されないため、お使いの Web カメラを選んでください。",
+                    "가상 카메라 또는 적외선 카메라로 보입니다. 얼굴이 인식되지 않으므로 사용 중인 웹캠을 선택하세요.",
+                    "这似乎是虚拟摄像头或红外摄像头，无法识别面部。请选择您的网络摄像头。",
+                    "這似乎是虛擬攝影機或紅外線攝影機，無法辨識臉部。請選擇您的網路攝影機。"));
             }
+
+            GUI.enabled = !_process.IsListing;
+            string refresh = _process.IsListing
+                ? Loc.T("Listing...", "取得中...", "가져오는 중...", "获取中...", "取得中...")
+                : Loc.T("Refresh cameras", "カメラ一覧を更新", "카메라 목록 새로 고침", "刷新相机列表", "重新整理相機清單");
+            if (GUILayout.Button(refresh, GuiControls.Shrinkable))
+            {
+                if (_settings.experimentalFbtEnabled && _process.IsRunning)
+                {
+                    _process.ReleaseCamera();
+                }
+
+                _fbtCamerasRequested = false;
+                if (!_settings.experimentalFbtEnabled || cameraFree)
+                {
+                    _fbtCamerasRequested = true;
+                    _process.RefreshDirectShowCameras();
+                }
+            }
+
+            GUI.enabled = true;
         }
 
         private static void CommitFbtInt(string control, string input, int min, int max, Action<int> apply)
