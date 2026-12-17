@@ -24,7 +24,6 @@ namespace VRCast.Tracking
             new Segment(HumanBodyBones.Spine, "spine", "chest", HumanBodyBones.Chest),
             new Segment(HumanBodyBones.Chest, "chest", "upper_chest", HumanBodyBones.UpperChest),
             new Segment(HumanBodyBones.UpperChest, "upper_chest", "neck", HumanBodyBones.Neck),
-            new Segment(HumanBodyBones.Neck, "neck", "head", HumanBodyBones.Head),
             new Segment(HumanBodyBones.LeftShoulder, "upper_chest", "left_shoulder", HumanBodyBones.LeftUpperArm),
             new Segment(HumanBodyBones.RightShoulder, "upper_chest", "right_shoulder", HumanBodyBones.RightUpperArm),
             new Segment(HumanBodyBones.LeftUpperArm, "left_shoulder", "left_upper_arm", HumanBodyBones.LeftLowerArm),
@@ -193,9 +192,10 @@ namespace VRCast.Tracking
                     continue;
                 }
 
-                // MediaPipe is already converted to Unity axes by FbtPacket. Keep anatomical role names
-                // and use the same camera-relative basis for all limbs; never infer yaw from hip-origin data.
-                Vector3 targetDirection = new Vector3(-sourceDirection.x, sourceDirection.y, sourceDirection.z).normalized;
+                // MediaPipe world Z is negative toward the camera; Unity avatar forward is +Z.
+                // X is mirrored into the avatar's local Humanoid basis; anatomical role names stay intact.
+                // Never infer yaw from hip-origin data.
+                Vector3 targetDirection = new Vector3(-sourceDirection.x, sourceDirection.y, -sourceDirection.z).normalized;
                 Quaternion swing = Quaternion.FromToRotation(restDirection, targetDirection);
                 _targetRootRotations[bone] = swing * _restRootRotations[bone];
                 _drive[bone] = true;
