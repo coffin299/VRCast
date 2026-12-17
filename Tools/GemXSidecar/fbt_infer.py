@@ -13,7 +13,7 @@ ROLES = {
     "spine": ("spine", "spine1"),
     "chest": ("chest", "spine2"),
     "upper_chest": ("upperchest", "upper_chest", "spine3"),
-    "neck": ("neck",),
+    "neck": ("neck", "neck1", "neck2"),
     "head": ("head",),
     "left_shoulder": ("leftshoulder", "left_shoulder", "lshoulder"),
     "right_shoulder": ("rightshoulder", "right_shoulder", "rshoulder"),
@@ -23,10 +23,10 @@ ROLES = {
     "right_lower_arm": ("rightlowerarm", "right_lower_arm", "rightforearm", "rightelbow"),
     "left_hand": ("lefthand", "left_hand", "leftwrist", "left_wrist"),
     "right_hand": ("righthand", "right_hand", "rightwrist", "right_wrist"),
-    "left_upper_leg": ("leftupperleg", "left_upper_leg", "leftupleg", "lefthip"),
-    "right_upper_leg": ("rightupperleg", "right_upper_leg", "rightupleg", "righthip"),
-    "left_lower_leg": ("leftlowerleg", "left_lower_leg", "leftleg", "leftknee"),
-    "right_lower_leg": ("rightlowerleg", "right_lower_leg", "rightleg", "rightknee"),
+    "left_upper_leg": ("leftupperleg", "left_upper_leg", "leftupleg", "leftleg", "lefthip"),
+    "right_upper_leg": ("rightupperleg", "right_upper_leg", "rightupleg", "rightleg", "righthip"),
+    "left_lower_leg": ("leftlowerleg", "left_lower_leg", "leftshin", "leftknee"),
+    "right_lower_leg": ("rightlowerleg", "right_lower_leg", "rightshin", "rightknee"),
     "left_foot": ("leftfoot", "left_foot", "leftankle", "left_ankle"),
     "right_foot": ("rightfoot", "right_foot", "rightankle", "right_ankle"),
 }
@@ -198,8 +198,8 @@ class PoseEngine:
             self.progress(message)
 
     @staticmethod
-    def _joint_names(predictor):
-        """遅延初期化を含む SOMA ランタイムから公開関節名を探す。"""
+    def _joint_names(predictor, expected_count=None):
+        """遅延初期化した SOMA ランタイムから出力順の関節名を探す。"""
         queue = [predictor]
         visited = set()
         child_attributes = (
@@ -210,14 +210,23 @@ class PoseEngine:
             if owner is None or id(owner) in visited:
                 continue
             visited.add(id(owner))
-            for attribute in ("joint_names", "bone_names", "names"):
+            for attribute in (
+                "_public_joint_names", "public_joint_names", "joint_names", "bone_names", "names",
+            ):
                 try:
                     value = getattr(owner, attribute, None)
                     names = list(value) if value is not None and not isinstance(value, (str, bytes)) else []
                 except (AttributeError, RuntimeError, TypeError, ValueError):
                     names = []
                 if names:
-                    return [str(name) for name in names]
+                    names = [str(name) for name in names]
+                    # SOMA は Root を含む78名を公開する一方、BodyGeometryの
+                    # joints_camera は Root を除く77点（Hipsが先頭）を返す。
+                    if (expected_count is not None and len(names) == expected_count + 1
+                            and normalize(names[0]) == "root"):
+                        names = names[1:]
+                    if expected_count is None or len(names) == expected_count:
+                        return names
             for attribute in child_attributes:
                 try:
                     child = getattr(owner, attribute, None)
@@ -364,12 +373,12 @@ class PoseEngine:
         positions = prediction.joints_camera[0].detach().float().cpu().numpy()
         pixels = prediction.keypoints_2d[0].detach().float().cpu().numpy()
         rotations = self._rotations(prediction)
+        count = len(positions)
         # GEM-X/SOMA は geometry.runtime を初回 predict 時に作るため、load 時に
         # 見つからなかった関節名をここで再取得する。
         if bind_names and self._names is None:
-            self._names = self._joint_names(self._body)
+            self._names = self._joint_names(self._body, expected_count=count)
             self._roles = assign_roles(self._names) if self._names else {}
-        count = len(positions)
         names_match = bind_names and self._names is not None and len(self._names) == count
         rotations_match = rotations is not None and len(rotations) == count
         if bind_names and (not names_match or not rotations_match):
