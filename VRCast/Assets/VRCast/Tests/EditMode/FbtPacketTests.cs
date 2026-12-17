@@ -103,9 +103,9 @@ namespace VRCast.Tests
             // 頭は含めず、腰から右肘までの 8 点。float は OSC のビッグエンディアン
             Assert.That(FbtOscSender.Slots, Has.Length.EqualTo(8));
             Assert.That(FbtOscSender.Slots[0].Slot, Is.EqualTo(1));
-            Assert.That(FbtOscSender.Slots[0].Bone, Is.EqualTo(HumanBodyBones.Hips));
+            Assert.That(FbtOscSender.Slots[0].Role, Is.EqualTo("hips"));
             Assert.That(FbtOscSender.Slots[7].Slot, Is.EqualTo(8));
-            Assert.That(FbtOscSender.Slots[7].Bone, Is.EqualTo(HumanBodyBones.RightLowerArm));
+            Assert.That(FbtOscSender.Slots[7].Role, Is.EqualTo("right_lower_arm"));
 
             byte[] packet = FbtOscSender.Message("/tracking/trackers/1/position", new Vector3(1f, 0f, 0f));
             string text = Encoding.ASCII.GetString(packet);
