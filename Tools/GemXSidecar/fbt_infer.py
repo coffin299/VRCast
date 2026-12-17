@@ -168,7 +168,8 @@ class PoseEngine:
         self._names = None
         self._roles = {}
         from gem.common.detectors import YOLOXONNX
-        self._detector = YOLOXONNX(str(weights / "yolox_humanart.onnx"), device="cpu")
+        self._detector = YOLOXONNX(
+            str(weights / "yolox_humanart.onnx"), score_thr=0.3, device="cpu")
         hand_path = self.model_root / "models" / "hand_landmarker.task"
         if hand_path.exists():
             self._report("Loading MediaPipe Hand Landmarker")
@@ -229,16 +230,32 @@ class PoseEngine:
     def infer(self, bgr):
         """BGR の 1 フレームから関節配列を作る。人や手が無いときは状態を lost にする。"""
         import cv2
-        from gem.common.detectors import detect_track
         from gem.inference.inputs import pose_intrinsics
 
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
         height, width = rgb.shape[:2]
-        tracks = detect_track([rgb], self._detector)
-        boxes = getattr(tracks, "boxes_xys", None)
-        if boxes is None or len(boxes) == 0:
+        boxes_xyxy, scores = self._detector.detect(bgr)
+        boxes_xyxy = np.asarray(boxes_xyxy, dtype=np.float32).reshape(-1, 4)
+        scores = np.asarray(scores, dtype=np.float32).reshape(-1)
+        if len(boxes_xyxy) == 0 or len(scores) == 0:
             return [], False, []
-        box = np.asarray(boxes[0], dtype=np.float32).reshape(1, 3)
+
+        # ライブでは動画用 detect_track を1フレームごとに作り直さず、
+        # 検出枠からGEM-Xが受け取る正方形crop [中心X, 中心Y, サイズ] を作る。
+        box_width = np.maximum(0.0, boxes_xyxy[:, 2] - boxes_xyxy[:, 0])
+        box_height = np.maximum(0.0, boxes_xyxy[:, 3] - boxes_xyxy[:, 1])
+        areas = box_width * box_height
+        valid = np.isfinite(boxes_xyxy).all(axis=1) & np.isfinite(scores) & (areas > 0.0)
+        if not np.any(valid):
+            return [], False, []
+        candidate_indices = np.flatnonzero(valid)
+        # 複数人が映る場合は、信頼度と大きさから画面の主対象を選ぶ。
+        selected = candidate_indices[np.argmax(scores[valid] * np.sqrt(areas[valid]))]
+        x1, y1, x2, y2 = boxes_xyxy[selected]
+        center_x = (x1 + x2) * 0.5
+        center_y = (y1 + y2) * 0.5
+        crop_size = max(box_height[selected], box_width[selected] / 0.75) * 1.2
+        box = np.asarray([[center_x, center_y, crop_size]], dtype=np.float32)
         camera = np.asarray(pose_intrinsics(width, height, None), dtype=np.float32)
         prediction = self._body.predict(rgb, box, camera)
         joints, overlay, skeleton_ok = self._pack(prediction, "tracked", bind_names=True)
