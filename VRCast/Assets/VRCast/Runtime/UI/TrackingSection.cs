@@ -478,7 +478,7 @@ namespace VRCast.UI
             // 全身は受信できる入力元（VMC）のみ
             if (TrackingSourceInfo.HasFullBody(_settings.trackingSource))
             {
-                DrawFullBody();
+                DrawVmcFullBody();
             }
 
             // パーフェクトシンク・表情の反映は ARKit の値を受信できる入力元（MediaPipe・VMC・iFacialMocap）のみ
@@ -701,7 +701,7 @@ namespace VRCast.UI
             }
         }
 
-        private void DrawFullBody()
+        private void DrawVmcFullBody()
         {
             _settings.trackingVmcBody = GUILayout.Toggle(
                 _settings.trackingVmcBody,
