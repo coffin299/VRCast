@@ -142,23 +142,31 @@ class PoseEngine:
         self._last_hand_timestamp = 0
         self.detector_device = "cpu"
         self.hand_device = "cpu"
+        self.initializing = True
+        self._first_inference = True
+        self._first_detector = True
+        self._first_body_pose = True
+        self._first_hand_pose = True
         self.error = None
 
     def load(self):
         """Body Pose と軽量な MediaPipe Hand Landmarker を読み込む。"""
-        self._report("Loading PyTorch and MediaPipe")
+        self._report("Python: importing PyTorch")
         import torch
         self._torch = torch
+        self._report("Python: importing MediaPipe")
         import mediapipe as mp
         from mediapipe.tasks import python as mp_python
         from mediapipe.tasks.python import vision as mp_vision
+        self._report("Python: importing GEM-X model runtime")
         from gem.inference.pose import load_predictor
 
         # CUDA が無ければ CPU と分かるようにする（動作した数値は測ってから出す）
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         weights = self.model_root / "weights"
         soma = self.model_root / "soma"
-        self._report(f"Loading GEM-X Body Pose on {self.device}")
+        self._report(f"GEM-X: loading Body Pose weights on {self.device} (first load can take a while)")
+        load_started = time.perf_counter()
         self._body, _release = load_predictor(
             str(weights / "body_s240000.ckpt"),
             task="body",
@@ -166,7 +174,8 @@ class PoseEngine:
             soma_assets=str(soma),
             device=self.device,
         )
-        self._report("GEM-X Body Pose loaded; preparing person detector")
+        self._report(
+            f"GEM-X: Body Pose weights loaded in {time.perf_counter() - load_started:.1f}s; preparing person detector")
         # SOMA の geometry/runtime は初回 predict まで遅延初期化のため、
         # ここでは触らず、関節位置が生成された後に名前を取得する。
         self._names = None
@@ -276,9 +285,19 @@ class PoseEngine:
         import cv2
         from gem.inference.inputs import pose_intrinsics
 
+        if self._first_inference:
+            self._report("First frame: converting camera image")
+            self._first_inference = False
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
         height, width = rgb.shape[:2]
+        measure_detector = self._first_detector
+        if measure_detector:
+            self._report(f"First frame: running person detector on {self.detector_device}")
+            self._first_detector = False
+        detector_started = time.perf_counter()
         boxes_xyxy, scores = self._detector.detect(bgr)
+        if measure_detector:
+            self._report(f"First frame: person detector finished in {time.perf_counter() - detector_started:.1f}s")
         boxes_xyxy = np.asarray(boxes_xyxy, dtype=np.float32).reshape(-1, 4)
         scores = np.asarray(scores, dtype=np.float32).reshape(-1)
         if len(boxes_xyxy) == 0 or len(scores) == 0:
@@ -301,15 +320,33 @@ class PoseEngine:
         crop_size = max(box_height[selected], box_width[selected] / 0.75) * 1.2
         box = np.asarray([[center_x, center_y, crop_size]], dtype=np.float32)
         camera = np.asarray(pose_intrinsics(width, height, None), dtype=np.float32)
+        measure_body = self._first_body_pose
+        if measure_body:
+            self._report("First frame: running GEM-X Body Pose and initializing skeleton geometry")
+            self._first_body_pose = False
         # GEM-X は推論サービス側の autocast をサポートし、SOMA geometry は
         # predictor 内で FP32 に戻る。Tensor Core を使ってBody Poseを高速化する。
+        body_started = time.perf_counter()
         with self._torch.inference_mode(), self._torch.autocast(
             device_type="cuda", dtype=self._torch.float16, enabled=self.device == "cuda"):
             prediction = self._body.predict(rgb, box, camera)
+        if measure_body:
+            self._report(f"First frame: Body Pose finished in {time.perf_counter() - body_started:.1f}s; packing skeleton")
+        pack_started = time.perf_counter()
         joints, overlay, skeleton_ok = self._pack(prediction, "tracked", bind_names=True)
+        if measure_body:
+            self._report(f"First frame: skeleton ready in {time.perf_counter() - pack_started:.1f}s")
         if self._hand is not None:
+            measure_hands = self._first_hand_pose
+            if measure_hands:
+                self._report(f"First frame: running MediaPipe Hands on {self.hand_device}")
+                self._first_hand_pose = False
+            hands_started = time.perf_counter()
             hand_joints = self._hands(rgb, joints)
+            if measure_hands:
+                self._report(f"First frame: hand landmarks finished in {time.perf_counter() - hands_started:.1f}s ({len(hand_joints)} finger joints)")
             joints.extend(hand_joints)
+        self.initializing = False
         return joints, skeleton_ok and not str(self.error or "").startswith("skeleton_mismatch"), overlay
 
     def _hands(self, rgb, body_joints):

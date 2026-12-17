@@ -1591,6 +1591,24 @@ namespace VRCast.UI
         }
 
         /// <summary>
+        /// 初期化中の英語ログを、画面上では読みやすい日本語にする。
+        /// </summary>
+        private static string DescribeFbtProgress(string message)
+        {
+            switch (message)
+            {
+                case "Python: importing PyTorch":
+                    return Loc.T("Importing PyTorch", "PyTorch を読み込んでいます", "PyTorch 불러오는 중", "正在加载 PyTorch", "正在載入 PyTorch");
+                case "Python: importing MediaPipe":
+                    return Loc.T("Importing MediaPipe", "MediaPipe を読み込んでいます", "MediaPipe 불러오는 중", "正在加载 MediaPipe", "正在載入 MediaPipe");
+                case "Python: importing GEM-X model runtime":
+                    return Loc.T("Importing the pose runtime", "姿勢モデルを読み込んでいます", "포즈 런타임 불러오는 중", "正在加载姿态运行库", "正在載入姿態執行環境");
+                default:
+                    return message;
+            }
+        }
+
+        /// <summary>
         /// モデル取得の項目と割合。割合がまだ無いあいだは、動く帯だけ出す。
         /// </summary>
         private void DrawFbtInstallProgress()
@@ -1805,6 +1823,12 @@ namespace VRCast.UI
             FbtStatusMessage status = _fbt.LatestStatus;
             if (status != null)
             {
+                if (!string.IsNullOrWhiteSpace(status.message))
+                {
+                    GuiControls.Hint(Loc.T("Progress", "処理中", "처리 중", "处理中", "處理中")
+                        + ": " + DescribeFbtProgress(status.message));
+                }
+
                 GuiControls.Hint($"device {status.device}  model {status.model}  motion {status.motion}");
                 GuiControls.Hint($"input {status.input_fps:0.0} fps  infer {status.infer_fps:0.0} fps  {status.infer_ms:0} ms");
                 GuiControls.Hint($"body {status.body}  L {status.left_hand}  R {status.right_hand}");

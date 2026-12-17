@@ -142,12 +142,40 @@ def run_camera(args):
         args, reason, "none", "none", 0.0, 0.0, 0.0, "initializing"))
 
     engine = None
+    progress_stop = None
     device = "none"
     motion = "none"
     if ready:
         try:
             from fbt_infer import PoseEngine
-            engine = PoseEngine(root, progress=lambda message: log("INFO", message))
+
+            engine = PoseEngine(root)
+            phase = {"message": "Starting inference models", "started": time.monotonic()}
+            phase_lock = threading.Lock()
+            progress_stop = threading.Event()
+
+            def report_initialization(message):
+                log("INFO", message)
+                with phase_lock:
+                    phase["message"] = message
+                    phase["started"] = time.monotonic()
+                status_line(current_status(
+                    args, reason, engine.status_device, motion, 0.0, 0.0, 0.0,
+                    "initializing" if engine.initializing else "running", message=message))
+
+            def progress_heartbeat():
+                while not progress_stop.wait(1.0):
+                    if engine is None or not engine.initializing:
+                        return
+                    with phase_lock:
+                        message = phase["message"]
+                        elapsed = time.monotonic() - phase["started"]
+                    status_line(current_status(
+                        args, reason, engine.status_device, motion, 0.0, 0.0, 0.0,
+                        "initializing", message=f"{message} ({elapsed:.0f}s)"))
+
+            engine.progress = report_initialization
+            threading.Thread(target=progress_heartbeat, daemon=True).start()
             loaded = engine.load()
             device = engine.status_device
             motion = engine.motion
@@ -160,6 +188,8 @@ def run_camera(args):
             engine = None
             reason = "infer_failed"
             log("ERROR", f"infer_failed: {error}")
+            status_line(current_status(
+                args, reason, device, motion, 0.0, 0.0, 0.0, "error", message=str(error)))
 
     pose_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     read_count = 0
@@ -182,7 +212,8 @@ def run_camera(args):
                     last_status = now
                     status_line(current_status(
                         args, reason, device, motion, input_fps, infer_fps, infer_ms,
-                        "running" if seen else "waiting"))
+                        "running" if seen else "waiting",
+                        message="" if seen else "Waiting for a camera frame"))
                 time.sleep(0.01)
                 continue
             sequence, stamp_ns, frame = taken
@@ -196,6 +227,7 @@ def run_camera(args):
                 except Exception as error:  # noqa: BLE001 - 1 フレームの失敗でプロセスは落とさない
                     joints = []
                     reason = "infer_failed"
+                    engine.initializing = False
                     log("ERROR", f"infer_failed: {error}")
                 else:
                     reason = engine.error or "ready"
@@ -231,6 +263,8 @@ def run_camera(args):
                     args, reason, device, motion, input_fps, infer_fps, infer_ms, "running", body, left, right))
     finally:
         stop.set()
+        if progress_stop is not None:
+            progress_stop.set()
         capture.release()
         pose_socket.close()
     if lost["failed"]:
@@ -242,7 +276,7 @@ def run_camera(args):
 
 
 def current_status(args, model, device, motion, input_fps, infer_fps, infer_ms, state,
-                   body="lost", left="lost", right="lost"):
+                   body="lost", left="lost", right="lost", message=""):
     """STATUS 行の中身。"""
     return {
         "version": 1,
@@ -260,7 +294,7 @@ def current_status(args, model, device, motion, input_fps, infer_fps, infer_ms, 
         "left_hand": left,
         "right_hand": right,
         "motion": motion,
-        "message": "",
+        "message": message,
     }
 
 
