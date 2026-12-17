@@ -131,6 +131,7 @@ class PoseEngine:
     def __init__(self, model_root, progress=None):
         self.model_root = model_root
         self.progress = progress
+        self._torch = None
         self.device = "cpu"
         self.motion = "unavailable_streaming"
         self._body = None
@@ -145,6 +146,7 @@ class PoseEngine:
         """Body Pose と軽量な MediaPipe Hand Landmarker を読み込む。"""
         self._report("Loading PyTorch and MediaPipe")
         import torch
+        self._torch = torch
         import mediapipe as mp
         from mediapipe.tasks import python as mp_python
         from mediapipe.tasks.python import vision as mp_vision
@@ -266,7 +268,11 @@ class PoseEngine:
         crop_size = max(box_height[selected], box_width[selected] / 0.75) * 1.2
         box = np.asarray([[center_x, center_y, crop_size]], dtype=np.float32)
         camera = np.asarray(pose_intrinsics(width, height, None), dtype=np.float32)
-        prediction = self._body.predict(rgb, box, camera)
+        # GEM-X は推論サービス側の autocast をサポートし、SOMA geometry は
+        # predictor 内で FP32 に戻る。Tensor Core を使ってBody Poseを高速化する。
+        with self._torch.autocast(
+            device_type="cuda", dtype=self._torch.float16, enabled=self.device == "cuda"):
+            prediction = self._body.predict(rgb, box, camera)
         joints, overlay, skeleton_ok = self._pack(prediction, "tracked", bind_names=True)
         if self._hand is not None:
             hand_joints = self._hands(rgb, joints)

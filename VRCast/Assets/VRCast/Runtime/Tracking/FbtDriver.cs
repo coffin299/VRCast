@@ -191,7 +191,9 @@ namespace VRCast.Tracking
                 _lostAt[bone] = 0f;
                 _seen[bone] = true;
                 _drive[bone] = true;
-                _target[bone] = joint.Rotation;
+                _target[bone] = id == HumanBodyBones.Hips
+                    ? KeepRootUpright(joint.Rotation)
+                    : joint.Rotation;
                 if (id == HumanBodyBones.Hips)
                 {
                     hip = joint.Position;
@@ -206,6 +208,18 @@ namespace VRCast.Tracking
                 _hipDelta = _hipFilter.Filter(delta * Mathf.Max(0.25f, _settings.experimentalFbtScale),
                     Time.deltaTime, MinCutoff, Beta);
             }
+        }
+
+        private static Quaternion KeepRootUpright(Quaternion rotation)
+        {
+            Vector3 up = rotation * Vector3.up;
+            if (up.y >= 0f)
+            {
+                return rotation;
+            }
+
+            // GEM-X のカメラ根回転が上下反転した場合だけ補正し、ヨーは維持する。
+            return Quaternion.FromToRotation(up, Vector3.up) * rotation;
         }
 
         private void Apply()
