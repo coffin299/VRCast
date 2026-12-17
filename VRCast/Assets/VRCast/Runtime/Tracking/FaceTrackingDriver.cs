@@ -865,6 +865,12 @@ namespace VRCast.Tracking
                 return;
             }
 
+            // 実験的 FBT が頭・背骨・腰を書くあいだは、顔の体の動きを重ねない（まばたきと口は続ける）
+            if (_settings != null && _settings.experimentalFbtEnabled)
+            {
+                return;
+            }
+
             // 目標の相対回転・位置（途絶時・正面の未設定時・再検出直後は正面へ戻す）を平滑化
             bool usable = IsHeadUsable(received);
             Quaternion target = usable ? CalculateHeadDelta() : Quaternion.identity;

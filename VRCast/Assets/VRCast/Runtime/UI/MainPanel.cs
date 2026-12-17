@@ -124,6 +124,7 @@ namespace VRCast.UI
         private IFaceTrackingProvider _tracker;
         private TrackerProcess _trackerProcess;
         private bool _suspendHeld;
+        private bool _fbtHeld;
         private bool _holdInputHeld;
 
         // モードを選ぶまではメイン画面にアバターを出さない
@@ -147,7 +148,8 @@ namespace VRCast.UI
             AvatarSession session, OrbitCameraController orbit, RenderingController rendering,
             MicrophoneInput microphone, IFaceTrackingProvider tracker, TrackerProcess trackerProcess,
             TrackingSkeletonView skeleton, VirtualCameraOutput virtualCamera, SpoutOutput spout,
-            FileDropReceiver fileDrop, UpdateChecker updates, RemoteControl remote, AppSettings settings, string initialPath)
+            FileDropReceiver fileDrop, UpdateChecker updates, RemoteControl remote, AppSettings settings, string initialPath,
+            FbtSidecarProcess fbt = null)
         {
             // 依存の受け取りと各タブの作成
             _session = session;
@@ -169,7 +171,7 @@ namespace VRCast.UI
             _shapeKeySection = new ShapeKeySection(session, settings);
             _perfectSyncEditor = new PerfectSyncEditor(session, orbit, settings);
             _perfectSyncSection = new PerfectSyncSection(session, _perfectSyncEditor);
-            _trackingSection = new TrackingSection(session, tracker, trackerProcess, skeleton, settings);
+            _trackingSection = new TrackingSection(session, tracker, trackerProcess, skeleton, settings, fbt);
             _quickSettingsSection = new QuickSettingsSection(
                 session, _avatarSection, _faceSection, _trackingSection, trackerProcess, rendering, virtualCamera,
                 spout, settings, OpenLink);
@@ -387,10 +389,12 @@ namespace VRCast.UI
             }
 
             bool suspend = !broadcasting || _settings.trackingAway;
+            // 実験的 FBT のあいだは腕・脚・VMC の全身を止め、FBT を切ったときにその停止を戻す
+            bool fbt = _settings.experimentalFbtEnabled;
             // 全身トラッキング中は顔が無くても止めない（離席と配信外の停止はそのまま）
             bool hold = _settings.ShouldSuspendTracking(broadcasting, HasFreshFace()) && !suspend
-                && !LegTrackingDriver.BlocksOtherMotion(_settings);
-            bool writeSuspend = suspend || _suspendHeld;
+                && !LegTrackingDriver.BlocksOtherMotion(_settings) && !fbt;
+            bool writeSuspend = suspend || _suspendHeld || fbt || _fbtHeld;
             bool writeHold = hold || _holdInputHeld;
             if (!writeSuspend && !writeHold)
             {
@@ -414,6 +418,28 @@ namespace VRCast.UI
                 if (writeSuspend)
                 {
                     SetSuspended(face, hands, legs, body, suspend);
+                    // 顔のまばたきは残し、体を書く側だけ実験的 FBT と重ならないように止める
+                    bool others = suspend || fbt;
+                    if (hands != null)
+                    {
+                        hands.Suspended = others;
+                    }
+
+                    if (legs != null)
+                    {
+                        legs.Suspended = others;
+                    }
+
+                    if (body != null)
+                    {
+                        body.Suspended = others;
+                    }
+
+                    FbtDriver experimental = instance.GetComponent<FbtDriver>();
+                    if (experimental != null)
+                    {
+                        experimental.Suspended = suspend;
+                    }
                 }
 
                 if (writeHold)
@@ -425,6 +451,7 @@ namespace VRCast.UI
             if (writeSuspend)
             {
                 _suspendHeld = suspend;
+                _fbtHeld = fbt;
             }
 
             if (writeHold)

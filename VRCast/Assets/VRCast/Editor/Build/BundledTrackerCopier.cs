@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using UnityEditor;
 using UnityEditor.Build;
@@ -57,6 +58,41 @@ namespace VRCast.Editor.Build
                 CopyDirectory(from, to);
                 Debug.Log($"[VRCast][Build] Copied {folder} to {to}");
             }
+
+            CopyGemXSidecar(streamingAssets);
+        }
+
+        /// <summary>
+        /// 実験的 FBT のスクリプトだけを StreamingAssets へ置く。重みと仮想環境はコピーしない。
+        /// </summary>
+        private static void CopyGemXSidecar(string streamingAssets)
+        {
+            string from = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "Tools", "GemXSidecar"));
+            if (!Directory.Exists(from))
+            {
+                Debug.LogWarning("[VRCast][Build] GemXSidecar scripts were not found");
+                return;
+            }
+
+            string to = Path.Combine(streamingAssets, "GemXSidecar");
+            if (Directory.Exists(to))
+            {
+                Directory.Delete(to, true);
+            }
+
+            Directory.CreateDirectory(to);
+            foreach (string file in Directory.GetFiles(from))
+            {
+                string name = Path.GetFileName(file);
+                // スクリプトと依存の一覧だけ。取得した重みや __pycache__ は含めない
+                if (name.EndsWith(".py", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("requirements.txt", StringComparison.OrdinalIgnoreCase))
+                {
+                    File.Copy(file, Path.Combine(to, name), true);
+                }
+            }
+
+            Debug.Log($"[VRCast][Build] Copied GemXSidecar scripts to {to}");
         }
 
         private static void CopyDirectory(string from, string to)

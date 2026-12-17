@@ -29,6 +29,7 @@ namespace VRCast.App
         private MicrophoneInput _microphone;
         private TrackingReceiver _tracker;
         private TrackingSkeletonView _skeleton;
+        private FbtSidecarProcess _fbt;
         private RenderingController _rendering;
         private string _initialAvatarPath;
 
@@ -116,6 +117,10 @@ namespace VRCast.App
             var trackerProcess = gameObject.AddComponent<TrackerProcess>();
             trackerProcess.Initialize(_settings);
 
+            // 実験的 FBT（既定 OFF。ON のあいだだけカメラとモデルを使う）
+            _fbt = gameObject.AddComponent<FbtSidecarProcess>();
+            _fbt.Initialize(_settings);
+
             // ウィンドウへのファイルのドロップ（読み込みは操作パネルが行う）
             var fileDrop = gameObject.AddComponent<FileDropReceiver>();
 
@@ -131,7 +136,7 @@ namespace VRCast.App
             _initialAvatarPath = ResolveInitialAvatarPath();
             gameObject.AddComponent<MainPanel>().Initialize(
                 _session, _orbit, _rendering, _microphone, _tracker, trackerProcess, _skeleton, virtualCamera, spout,
-                fileDrop, updates, remote, _settings, _initialAvatarPath);
+                fileDrop, updates, remote, _settings, _initialAvatarPath, _fbt);
         }
 
         private void LateUpdate()
@@ -243,11 +248,15 @@ namespace VRCast.App
             var fullBody = avatar.Instance.AddComponent<FullBodyTrackingDriver>();
             fullBody.Initialize(avatar.Animator, _tracker, _settings);
 
+            // 実験的 FBT。VMC の全身のあと、最後にボーンを書く
+            avatar.Instance.AddComponent<FbtDriver>().Initialize(avatar.Animator, _fbt, _settings);
+
             // 待機モーション（呼吸・体の揺れ・頭のゆらぎ）。顔のトラッキング中は頭のゆらぎを止めて本人の動きに任せ、
-            // VMC の全身追従中と、MediaPipe の全身トラッキングが ON のあいだは全体を止める
+            // VMC の全身追従中と、MediaPipe の全身トラッキングが ON のあいだと、実験的 FBT のあいだは全体を止める
             avatar.Instance.AddComponent<IdleMotionController>().Initialize(
                 avatar.Animator, _settings, () => face != null && face.IsTracking,
-                () => (fullBody != null && fullBody.IsTracking) || LegTrackingDriver.BlocksOtherMotion(_settings));
+                () => (fullBody != null && fullBody.IsTracking) || LegTrackingDriver.BlocksOtherMotion(_settings)
+                    || _settings.experimentalFbtEnabled);
 
             // 小物のアニメーション（小物の Animator と FX の初期状態の動き）。Constraint・揺れものは動いた後の姿勢に重ねる
             avatar.Instance.AddComponent<PropAnimationPlayer>().Initialize(root, _settings);

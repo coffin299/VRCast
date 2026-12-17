@@ -22,6 +22,7 @@ namespace VRCast.UI
         private readonly TrackerProcess _process;
         private readonly TrackingSkeletonView _skeleton;
         private readonly AppSettings _settings;
+        private readonly FbtSidecarProcess _fbt;
 
         // 入力途中のポート文字列（同梱トラッカー用と VMC 用。確定するまで設定へ反映しない）
         private string _portInput;
@@ -35,6 +36,14 @@ namespace VRCast.UI
 
         // トラッキング FPS の欄への直接入力用
         private string _trackingFpsInput = string.Empty;
+
+        // 実験的 FBT の入力途中（フォーカスが外れたときだけ設定へ書く。入力のたびに起動し直さない）
+        private string _fbtWidthInput = "1920";
+        private string _fbtHeightInput = "1080";
+        private string _fbtFpsInput = "30";
+        private string _fbtUserHeightInput = "1.7";
+        private string _fbtOscPortInput = "9000";
+        private bool _fbtLicenseAccepted;
 
         // ファイアウォール許可の実行中と結果（null = 未表示、空文字 = 成功、それ以外 = 失敗理由）
         private Task<string> _firewallPending;
@@ -100,7 +109,7 @@ namespace VRCast.UI
 
         public TrackingSection(
             AvatarSession session, IFaceTrackingProvider tracker, TrackerProcess process,
-            TrackingSkeletonView skeleton, AppSettings settings)
+            TrackingSkeletonView skeleton, AppSettings settings, FbtSidecarProcess fbt = null)
         {
             _avatar = new AvatarComponentCache(session);
             _gazeShapes = new GazeShapeEditor(session, _avatar, settings);
@@ -110,6 +119,7 @@ namespace VRCast.UI
             _process = process;
             _skeleton = skeleton;
             _settings = settings;
+            _fbt = fbt;
             SyncFromSettings();
         }
 
@@ -120,6 +130,11 @@ namespace VRCast.UI
         {
             _portInput = _settings.trackingPort.ToString();
             _vmcPortInput = _settings.vmcPort.ToString();
+            _fbtWidthInput = _settings.experimentalFbtWidth.ToString();
+            _fbtHeightInput = _settings.experimentalFbtHeight.ToString();
+            _fbtFpsInput = _settings.experimentalFbtFps.ToString();
+            _fbtUserHeightInput = _settings.experimentalFbtUserHeight.ToString("0.00");
+            _fbtOscPortInput = _settings.experimentalFbtOscPort.ToString();
         }
 
         /// <summary>
@@ -137,6 +152,7 @@ namespace VRCast.UI
         public void Draw()
         {
             _avatar.Refresh();
+            DrawExperimentalFbt();
             DrawGeneral();
 
             // 無効時は詳細設定を出さない
@@ -1622,6 +1638,157 @@ namespace VRCast.UI
             }
 
             GuiControls.EndCard();
+        }
+
+        /// <summary>
+        /// 実験的な全身トラッキング。通常のトラッキングが OFF でも、取得と状態はここから行う。
+        /// </summary>
+        private void DrawExperimentalFbt()
+        {
+            GuiControls.BeginCard(Loc.T(
+                "Experimental full-body tracking", "実験的な全身トラッキング", "실험적 전신 트래킹",
+                "实验性全身追踪", "實驗性全身追蹤"));
+            GuiControls.Hint(Loc.T(
+                "Off by default. One webcam moves the body and fingers. The first time, review the licenses and download the models onto this PC. While this is on, the bundled webcam tracker does not open the camera. Fingers move only the avatar in this app. VRChat can receive 8 trackers (hips, chest, feet, knees, elbows). Body-motion streaming is not available.",
+                "既定は OFF。Web カメラ 1 台で体と指を動かします。最初にライセンスを確認し、モデルをこの PC へ取得します。ON のあいだ、同梱の Web カメラトラッキングはカメラを開きません。指はこのアプリのアバターだけが動きます。VRChat へは 8 点（腰・胸・両足・両膝・両肘）を送れます。体の動きの連続推定は、この版では使えません。",
+                "기본은 꺼짐. 웹캠 1대로 몸과 손가락을 움직입니다. 처음에는 라이선스를 확인한 뒤 모델을 이 PC에 받습니다. 켜져 있는 동안 포함된 웹캠 트래커는 카메라를 열지 않습니다. 손가락은 이 앱의 아바타만 움직입니다. VRChat에는 8개(허리·가슴·양발·양무릎·양팔꿈치)를 보낼 수 있습니다. 몸 동작의 연속 추정은 이 버전에서 사용할 수 없습니다.",
+                "默认关闭。一台网络摄像头驱动身体和手指。第一次请确认许可，再把模型下载到这台电脑。开启期间，内置的摄像头追踪不会打开相机。手指只驱动本应用里的形象。可向 VRChat 发送 8 个追踪器（腰、胸、双脚、双膝、双肘）。身体动作的连续估计在这个版本里不可用。",
+                "預設關閉。一台網路攝影機驅動身體和手指。第一次請確認授權，再把模型下載到這台電腦。開啟期間，內建的攝影機追蹤不會打開相機。手指只驅動本應用裡的形象。可向 VRChat 傳送 8 個追蹤器（腰、胸、雙腳、雙膝、雙肘）。身體動作的連續估計在這個版本裡不可用。"));
+            _settings.experimentalFbtEnabled = GUILayout.Toggle(
+                _settings.experimentalFbtEnabled,
+                Loc.T("Enable experimental full-body tracking", "実験的な全身トラッキングを有効にする",
+                    "실험적 전신 트래킹 사용", "启用实验性全身追踪", "啟用實驗性全身追蹤"));
+            _fbtLicenseAccepted = GUILayout.Toggle(
+                _fbtLicenseAccepted,
+                Loc.T(
+                    "I have reviewed the NVIDIA Open Model License, Apache-2.0, OpenMDW-1.1, and the SOMA / HumanArt / hand-detector terms",
+                    "NVIDIA Open Model License、Apache-2.0、OpenMDW-1.1、SOMA・HumanArt・手の検出の条件を確認した",
+                    "NVIDIA Open Model License, Apache-2.0, OpenMDW-1.1, SOMA·HumanArt·손 검출 조건을 확인했습니다",
+                    "已确认 NVIDIA Open Model License、Apache-2.0、OpenMDW-1.1，以及 SOMA、HumanArt、手部检测的条款",
+                    "已確認 NVIDIA Open Model License、Apache-2.0、OpenMDW-1.1，以及 SOMA、HumanArt、手部偵測的條款"));
+            GUI.enabled = _fbt != null && _fbtLicenseAccepted && !_fbt.IsInstalling;
+            if (GUILayout.Button(Loc.T("Download models", "モデルを取得", "모델 받기", "下载模型", "下載模型")))
+            {
+                _fbt.BeginInstall();
+            }
+
+            GUI.enabled = true;
+            if (_fbt == null)
+            {
+                GuiControls.EndCard();
+                return;
+            }
+
+            GuiControls.Hint(Loc.T("Status", "状態", "상태", "状态", "狀態") + ": " + _fbt.Status);
+            if (!string.IsNullOrEmpty(_fbt.InstallProgress))
+            {
+                GuiControls.Hint(_fbt.InstallProgress);
+            }
+
+            FbtStatusMessage status = _fbt.LatestStatus;
+            if (status != null)
+            {
+                GuiControls.Hint($"device {status.device}  model {status.model}  motion {status.motion}");
+                GuiControls.Hint($"input {status.input_fps:0.0} fps  infer {status.infer_fps:0.0} fps  {status.infer_ms:0} ms");
+                GuiControls.Hint($"body {status.body}  L {status.left_hand}  R {status.right_hand}");
+            }
+
+            DrawFbtCamera();
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(Loc.T("Width", "幅", "너비", "宽度", "寬度"), GUILayout.Width(48f));
+            GUI.SetNextControlName("fbtWidth");
+            _fbtWidthInput = GUILayout.TextField(_fbtWidthInput, GUILayout.Width(64f));
+            GUILayout.Label(Loc.T("Height", "高さ", "높이", "高度", "高度"), GUILayout.Width(48f));
+            GUI.SetNextControlName("fbtFrameHeight");
+            _fbtHeightInput = GUILayout.TextField(_fbtHeightInput, GUILayout.Width(64f));
+            GUILayout.Label("FPS", GUILayout.Width(32f));
+            GUI.SetNextControlName("fbtFps");
+            _fbtFpsInput = GUILayout.TextField(_fbtFpsInput, GUILayout.Width(48f));
+            GUILayout.EndHorizontal();
+            CommitFbtInt("fbtWidth", _fbtWidthInput, 320, 1920, value => _settings.experimentalFbtWidth = value);
+            CommitFbtInt("fbtFrameHeight", _fbtHeightInput, 240, 1080, value => _settings.experimentalFbtHeight = value);
+            CommitFbtInt("fbtFps", _fbtFpsInput, 1, 60, value => _settings.experimentalFbtFps = value);
+
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(Loc.T("Your height (m)", "身長（m）", "키 (m)", "身高（米）", "身高（公尺）"), GUILayout.Width(120f));
+            GUI.SetNextControlName("fbtUserHeight");
+            _fbtUserHeightInput = GUILayout.TextField(_fbtUserHeightInput, GUILayout.Width(64f));
+            GUILayout.EndHorizontal();
+            if (GUI.GetNameOfFocusedControl() != "fbtUserHeight"
+                && float.TryParse(_fbtUserHeightInput, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.CurrentCulture, out float meters))
+            {
+                _settings.experimentalFbtUserHeight = Mathf.Clamp(meters, 0.5f, 2.5f);
+            }
+
+            if (GUILayout.Button(Loc.T("Calibrate", "キャリブレーション", "보정", "校准", "校正")))
+            {
+                FbtDriver driver = _avatar.Get<FbtDriver>();
+                if (driver != null && driver.CaptureCalibration())
+                {
+                    AppBootstrap.Save();
+                }
+            }
+
+            GuiControls.Hint(_settings.experimentalFbtCalibrated
+                ? Loc.T("Calibrated", "キャリブレーション済み", "보정됨", "已校准", "已校正")
+                : Loc.T("Not calibrated", "未キャリブレーション", "보정 안 됨", "未校准", "未校正"));
+            _settings.experimentalFbtOscEnabled = GUILayout.Toggle(
+                _settings.experimentalFbtOscEnabled,
+                Loc.T("Send 8 trackers to VRChat (OSC)", "VRChat へ 8 点を送る（OSC）",
+                    "VRChat에 8개 보내기 (OSC)", "向 VRChat 发送 8 个追踪器（OSC）", "向 VRChat 傳送 8 個追蹤器（OSC）"));
+            _settings.experimentalFbtOscHost = GUILayout.TextField(
+                string.IsNullOrEmpty(_settings.experimentalFbtOscHost) ? "127.0.0.1" : _settings.experimentalFbtOscHost);
+            _settings.experimentalFbtOscPort = GuiControls.PortField(
+                "OSC", ref _fbtOscPortInput, _settings.experimentalFbtOscPort,
+                AppSettings.MinTrackingPort, AppSettings.MaxTrackingPort);
+            if (_fbt.Preview != null)
+            {
+                GUILayout.Label(_fbt.Preview, GUILayout.Height(180f));
+            }
+
+            GuiControls.EndCard();
+        }
+
+        private void DrawFbtCamera()
+        {
+            var names = new List<string>();
+            var indices = new List<int>();
+            foreach (string line in _fbt.Cameras)
+            {
+                int colon = line.IndexOf(':');
+                if (colon <= 0 || !int.TryParse(line.Substring(0, colon).Trim(), out int index))
+                {
+                    continue;
+                }
+
+                indices.Add(index);
+                names.Add(line.Substring(colon + 1).Trim());
+            }
+
+            int current = indices.IndexOf(_settings.experimentalFbtCameraIndex);
+            int selected = GuiControls.Selector(
+                Loc.T("Camera", "カメラ", "카메라", "相机", "相機"),
+                names, current, Loc.T("Not selected", "未選択", "선택 안 함", "未选择", "未選擇"));
+            if (selected != current && selected >= 0 && selected < indices.Count)
+            {
+                _settings.experimentalFbtCameraIndex = indices[selected];
+                _settings.experimentalFbtCamera = names[selected];
+            }
+
+            if (GUILayout.Button(Loc.T("Refresh cameras", "カメラ一覧を更新", "카메라 목록 새로 고침", "刷新相机列表", "重新整理相機清單")))
+            {
+                _fbt.RefreshCameras();
+            }
+        }
+
+        private static void CommitFbtInt(string control, string input, int min, int max, Action<int> apply)
+        {
+            // 入力中は起動し直さない。欄を離れたときだけ範囲へ収めて書く
+            if (GUI.GetNameOfFocusedControl() != control && int.TryParse(input, out int value))
+            {
+                apply(Mathf.Clamp(value, min, max));
+            }
         }
 
         private static string NamingLabel(PerfectSyncNaming naming)

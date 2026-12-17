@@ -460,6 +460,19 @@ namespace VRCast.Tracking
                 return;
             }
 
+            // 実験的 FBT がカメラを使うあいだは、同梱トラッカーは起動しない（設定値はそのまま）
+            if (_settings.experimentalFbtEnabled)
+            {
+                if (IsRunning)
+                {
+                    StopProcess();
+                    VRCastLog.Info(LogCategory, "Experimental full-body tracking is using the camera; tracker stopped");
+                }
+
+                Status = "Paused";
+                return;
+            }
+
             // 外部アプリ（VMC・iFacialMocap）だけから受信する間は同梱トラッカーを使わない（起動中なら止め、カメラも開かない）
             if (!TrackingSourceInfo.UsesBundledTracker(_settings.trackingSource))
             {

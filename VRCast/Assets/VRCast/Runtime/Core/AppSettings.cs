@@ -525,6 +525,25 @@ namespace VRCast.Core
         public string trackerCamera = string.Empty;
         public int trackerCameraIndex = -1;
 
+        // 実験的な全身トラッキング（1 台の Web カメラと GEM-X。既定 OFF。重みはこの PC へ初回だけ取得する）
+        public bool experimentalFbtEnabled;
+        public int experimentalFbtWidth = 1920;
+        public int experimentalFbtHeight = 1080;
+        public int experimentalFbtFps = 30;
+        public float experimentalFbtUserHeight = 1.7f;
+        public bool experimentalFbtOscEnabled;
+
+        // この PC ごとのカメラ・Python・OSC の宛先と、身長合わせの結果（プリセットには入れない）
+        public string experimentalFbtCamera = string.Empty;
+        public int experimentalFbtCameraIndex = -1;
+        public string experimentalFbtPython = string.Empty;
+        public string experimentalFbtOscHost = "127.0.0.1";
+        public int experimentalFbtOscPort = 9000;
+        public bool experimentalFbtCalibrated;
+        public float experimentalFbtYaw;
+        public float experimentalFbtScale = 1f;
+        public Vector3 experimentalFbtNeutralHip;
+
         // カメラの傾き補正（専用キャリブで保存するクォータニオン。identity = 未補正。頭・腕・生データに同じものを掛ける）
         public float trackingTiltCorrectionX;
         public float trackingTiltCorrectionY;
@@ -1640,6 +1659,35 @@ namespace VRCast.Core
             if (trackerCameraIndex < -1 || trackerCameraIndex > 255)
             {
                 trackerCameraIndex = -1;
+            }
+
+            // 実験的 FBT の解像度・回数・身長は範囲内へ。壊れた身長は 1.7 m
+            experimentalFbtWidth = Mathf.Clamp(experimentalFbtWidth, 320, 1920);
+            experimentalFbtHeight = Mathf.Clamp(experimentalFbtHeight, 240, 1080);
+            experimentalFbtFps = Mathf.Clamp(experimentalFbtFps, 1, 60);
+            experimentalFbtUserHeight = float.IsNaN(experimentalFbtUserHeight) || experimentalFbtUserHeight <= 0f
+                ? 1.7f
+                : Mathf.Clamp(experimentalFbtUserHeight, 0.5f, 2.5f);
+            experimentalFbtCamera ??= string.Empty;
+            experimentalFbtPython ??= string.Empty;
+            experimentalFbtOscHost = string.IsNullOrWhiteSpace(experimentalFbtOscHost)
+                ? "127.0.0.1"
+                : experimentalFbtOscHost.Trim();
+            experimentalFbtOscPort = Mathf.Clamp(experimentalFbtOscPort, MinTrackingPort, MaxTrackingPort);
+            if (experimentalFbtCameraIndex < -1 || experimentalFbtCameraIndex > 255)
+            {
+                experimentalFbtCameraIndex = -1;
+            }
+
+            experimentalFbtYaw = float.IsNaN(experimentalFbtYaw) ? 0f : Mathf.Repeat(experimentalFbtYaw + 180f, 360f) - 180f;
+            experimentalFbtScale = float.IsNaN(experimentalFbtScale) || experimentalFbtScale <= 0f
+                ? 1f
+                : Mathf.Clamp(experimentalFbtScale, 0.25f, 4f);
+            if (float.IsNaN(experimentalFbtNeutralHip.x) || float.IsNaN(experimentalFbtNeutralHip.y)
+                || float.IsNaN(experimentalFbtNeutralHip.z))
+            {
+                experimentalFbtNeutralHip = Vector3.zero;
+                experimentalFbtCalibrated = false;
             }
 
             // 傾き補正は不正値を identity へ

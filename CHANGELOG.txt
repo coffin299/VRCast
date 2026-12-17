@@ -4,6 +4,14 @@ VRCast 更新履歴 / Changelog
 新しいものが上です。各バージョンは日本語、英語の順に書いています。
 Newest first. Each version is written in Japanese, then English.
 
+■ 未リリース / Unreleased
+
+[日本語]
+- 実験的な全身トラッキングを追加（Web カメラ 1 台で体と指。既定は OFF。モデルは初回にこの PC へ取得する）
+
+[English]
+- Added experimental full-body tracking from one webcam, including fingers (off by default; models download to this PC the first time)
+
 ■ 4.6.5 (2026-12-12)
 
 [日本語]
