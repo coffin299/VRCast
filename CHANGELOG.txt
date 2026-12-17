@@ -12,6 +12,11 @@ Newest first. Each version is written in Japanese, then English.
 - 実験的な全身トラッキングのモデル取得が始まらない問題を修正
 - 実験的な全身トラッキングで、この PC の Python に合う PyTorch を取得するようにした
 - 実験的な全身トラッキングで、カメラ用の OpenCV が未導入のまま起動して落ちる問題を修正
+- 実験的な全身トラッキングのモデル取得中に、今の項目と割合を表示するようにした
+- 実験的な全身トラッキングのモデルを、アプリの隣（VRCast_Data）へ保存するようにした
+- 実験的な全身トラッキングで、この PC の標準の Python では入らない部品があり取得が途中で止まる問題を修正
+- 実験的な全身トラッキングで、Python が無いときは公式の入れ方を表示するようにした
+- 実験的な全身トラッキングのライセンス名から、原文を開けるようにした
 
 [English]
 - Added experimental full-body tracking from one webcam, including fingers (off by default; models download to this PC the first time)
@@ -19,6 +24,11 @@ Newest first. Each version is written in Japanese, then English.
 - Fixed experimental full-body tracking model download failing to start
 - Experimental full-body tracking now downloads a PyTorch build that matches this PC's Python
 - Fixed experimental full-body tracking exiting because OpenCV was not installed yet
+- Added a progress display while experimental full-body tracking downloads its models
+- Experimental full-body tracking now saves downloaded models beside the app
+- Fixed experimental full-body tracking stopping during download when this PC's default Python cannot install a required package
+- Added official Python install guidance for experimental full-body tracking when Python is missing
+- Experimental full-body tracking license names now open the license text
 
 ■ 4.6.5 (2026-12-12)
 

@@ -52,6 +52,42 @@ namespace VRCast.Tests
         }
 
         [Test]
+        public void InstallProgress_ReadsStepAndPercent()
+        {
+            // 取得中の 1 行は「項目番号 / 全体  名前  割合」
+            bool parsed = FbtPacket.TryParseInstallProgress(
+                "1/19  PyTorch を取得しています  35%（0.8 / 2.4 GB）",
+                out FbtInstallProgress progress);
+            Assert.That(parsed, Is.True);
+            Assert.That(progress.Index, Is.EqualTo(1));
+            Assert.That(progress.Count, Is.EqualTo(19));
+            Assert.That(progress.ItemFraction, Is.EqualTo(0.35f).Within(1e-4f));
+            Assert.That(progress.Label, Does.Contain("PyTorch"));
+        }
+
+        [Test]
+        public void InstallProgress_WithoutPercentHasNoFraction()
+        {
+            Assert.That(FbtPacket.TryParseInstallProgress("4/19  体の姿勢", out FbtInstallProgress progress), Is.True);
+            Assert.That(progress.ItemFraction, Is.LessThan(0f));
+            Assert.That(progress.Label, Is.EqualTo("体の姿勢"));
+        }
+
+        [Test]
+        public void InstallProgress_ReadsLegacyJson()
+        {
+            // 古い sidecar は JSON のまま出していた
+            bool parsed = FbtPacket.TryParseInstallProgress(
+                "{\"index\": 0, \"count\": 19, \"name\": \"python\"}",
+                out FbtInstallProgress progress);
+            Assert.That(parsed, Is.True);
+            Assert.That(progress.Index, Is.EqualTo(0));
+            Assert.That(progress.Count, Is.EqualTo(19));
+            Assert.That(progress.ItemFraction, Is.LessThan(0f));
+            Assert.That(progress.Label, Is.EqualTo("python"));
+        }
+
+        [Test]
         public void Roles_MapHipsAndIndexFinger()
         {
             Assert.That(FbtDriver.TryBone("hips", out HumanBodyBones hips), Is.True);

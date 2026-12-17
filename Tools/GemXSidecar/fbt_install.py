@@ -3,12 +3,16 @@
 VRCast の配布物には重みを入れない。この処理は利用者が取得を選んだときだけ動く。
 """
 
+import codecs
+import ctypes
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 import zipfile
@@ -101,18 +105,204 @@ FILES = [
 ]
 
 
+# onnxruntime の Windows 用 wheel がある版。3.15 には 2026-12 時点で無い。
+SUPPORTED_MINORS = (12, 13, 11, 14, 10)
+
+
+def version_supported(info=None):
+    """この Python で取得に必要な wheel が揃うか。"""
+    info = sys.version_info if info is None else info
+    return info[0] == 3 and info[1] in SUPPORTED_MINORS
+
+
+def player_model_dir():
+    """ビルドしたアプリなら VRCast_Data/models/GEM-X。エディターのスクリプトなら None。"""
+    here = Path(__file__).resolve()
+    if here.parent.name != "GemXSidecar" or here.parent.parent.name != "StreamingAssets":
+        return None
+    data = here.parent.parent.parent
+    if not data.name.endswith("_Data"):
+        return None
+    return data / "models" / "GEM-X"
+
+
 def model_dir(explicit):
-    """保存先。指定が無ければ %LOCALAPPDATA%/VRCast/models/GEM-X。"""
+    """保存先。アプリの本体では exe の隣の VRCast_Data。それ以外は指定か %LOCALAPPDATA%。"""
+    player = player_model_dir()
+    if player is not None:
+        return player
     if explicit:
         return Path(explicit)
     root = os.environ.get("LOCALAPPDATA") or str(Path.home())
     return Path(root) / "VRCast" / "models" / "GEM-X"
 
 
-def venv_python():
-    """GEM 用仮想環境の python.exe。"""
+def python_root():
+    """仮想環境の親。モデルとは別に、ユーザーのアプリデータへ置く。"""
     root = os.environ.get("LOCALAPPDATA") or str(Path.home())
-    return Path(root) / "VRCast" / "python" / "gem-x" / "Scripts" / "python.exe"
+    return Path(root) / "VRCast" / "python"
+
+
+def venv_python_for(minor):
+    """その版の仮想環境の python.exe。"""
+    return python_root() / f"gem-x-{minor}" / "Scripts" / "python.exe"
+
+
+def venv_minor(python_exe):
+    """pyvenv.cfg の version から 3.x の x を読む。仮想環境でなければ None。"""
+    cfg = Path(python_exe).resolve().parent.parent / "pyvenv.cfg"
+    if not cfg.exists():
+        return None
+    for line in cfg.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line.lower().startswith("version"):
+            continue
+        parts = line.split("=", 1)[-1].strip().split(".")
+        if len(parts) >= 2 and parts[0] == "3" and parts[1].isdigit():
+            return int(parts[1])
+    return None
+
+
+def installed_pythons():
+    """py -0p に出る 3.x の python.exe。"""
+    py = shutil.which("py")
+    if py is None:
+        windows = os.environ.get("SystemRoot") or r"C:\Windows"
+        candidate = Path(windows) / "py.exe"
+        py = str(candidate) if candidate.exists() else None
+    if py is None:
+        return {}
+    try:
+        output = subprocess.check_output([py, "-0p"], text=True, encoding="utf-8", errors="replace")
+    except (OSError, subprocess.CalledProcessError):
+        return {}
+    found = {}
+    for line in output.splitlines():
+        match = re.search(r"-V:3\.(\d+)\s+\*?\s*(.+\.exe)\s*$", line.strip(), re.IGNORECASE)
+        if match:
+            found[int(match.group(1))] = match.group(2).strip().strip('"')
+    return found
+
+
+def base_python():
+    """仮想環境の元にする Python。優先は 3.12。"""
+    found = installed_pythons()
+    for minor in SUPPORTED_MINORS:
+        path = found.get(minor)
+        if path and Path(path).exists():
+            return minor, Path(path)
+    return None, None
+
+
+def venv_python():
+    """パッケージを入れる python.exe。いまのプロセスが対応版の仮想環境ならそれを使う。"""
+    current = Path(sys.executable)
+    if version_supported() and venv_minor(current) in SUPPORTED_MINORS:
+        return current
+    for minor in SUPPORTED_MINORS:
+        candidate = venv_python_for(minor)
+        if candidate.exists() and venv_minor(candidate) == minor:
+            return candidate
+    minor, _base = base_python()
+    return venv_python_for(12 if minor is None else minor)
+
+
+def run_attached(command, env):
+    """子を起動して待つ。このプロセスが落ちたら、できる範囲で子も終わる。"""
+    process = subprocess.Popen(command, env=env)
+    job = _job_killing_children()
+    handle = getattr(process, "_handle", None)
+    kernel = ctypes.windll.kernel32
+    kernel.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    kernel.AssignProcessToJobObject.restype = ctypes.c_int
+    if job is not None and handle:
+        assigned = kernel.AssignProcessToJobObject(job, handle)
+        if assigned:
+            # 待っているあいだ閉じない。親が殺されるとハンドルごと閉じ、子も終わる
+            process.vrcast_job = job
+        else:
+            kernel.CloseHandle(job)
+    return process.wait()
+
+
+def _job_killing_children():
+    """子プロセスを、このプロセスの終了といっしょに止めるジョブ。失敗したら None。"""
+    if os.name != "nt":
+        return None
+    kernel = ctypes.windll.kernel32
+    kernel.CreateJobObjectW.restype = ctypes.c_void_p
+    kernel.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+
+    class Basic(ctypes.Structure):
+        """JOBOBJECT_BASIC_LIMIT_INFORMATION。"""
+
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_int64),
+            ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", ctypes.c_uint32),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", ctypes.c_uint32),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", ctypes.c_uint32),
+            ("SchedulingClass", ctypes.c_uint32),
+        ]
+
+    class Extended(ctypes.Structure):
+        """JOBOBJECT_EXTENDED_LIMIT_INFORMATION の、使う範囲。"""
+
+        _fields_ = [
+            ("Basic", Basic),
+            ("IoInfo", ctypes.c_byte * 48),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
+
+    job = kernel.CreateJobObjectW(None, None)
+    if not job:
+        return None
+    info = Extended()
+    info.Basic.LimitFlags = 0x2000
+    kernel.SetInformationJobObject.argtypes = [
+        ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32,
+    ]
+    kernel.SetInformationJobObject.restype = ctypes.c_int
+    if not kernel.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
+        kernel.CloseHandle(job)
+        return None
+    return job
+
+
+def relaunch_if_needed():
+    """3.15 などで起動されたら、対応する版の仮想環境で同じ引数をやり直す。
+
+    やり直したときはその終了コード。このプロセスで続けてよいときは None。
+    出力はそのまま親（VRCast）へ渡す。
+    """
+    if version_supported():
+        return None
+    minor, base = base_python()
+    if base is None:
+        log("ERROR", "python_unsupported")
+        return 4
+    python = venv_python_for(minor)
+    if not python.exists():
+        log("INFO", f"creating a Python {minor} environment")
+        if "--install" in sys.argv:
+            print("PROGRESS: 1/19  Python の環境を作っています", flush=True)
+        created = subprocess.run([str(base), "-m", "venv", str(python.parent.parent)], check=False)
+        if created.returncode != 0 or not python.exists():
+            log("ERROR", "venv_failed")
+            return 4
+    if os.path.normcase(str(python)) == os.path.normcase(str(Path(sys.executable))):
+        return None
+    log("INFO", f"using Python {minor}")
+    env = os.environ.copy()
+    env["PYTHONUNBUFFERED"] = "1"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    completed_code = run_attached([str(python), *sys.argv], env)
+    return completed_code
 
 
 def log(level, message):
@@ -120,9 +310,121 @@ def log(level, message):
     print(f"{level}: {message}", flush=True)
 
 
-def progress(index, count, name):
-    """取得の進み具合。"""
-    print("PROGRESS: " + json.dumps({"index": index, "count": count, "name": name}), flush=True)
+# 画面に出す短い名前。パスそのものは出さない
+LABELS = {
+    "weights/body_s240000.ckpt": "体の姿勢",
+    "weights/body_config.json": "体の設定",
+    "weights/motion_native77_e774_s292175.ckpt": "体の動き",
+    "weights/motion_stats_raw.npz": "動きの統計",
+    "weights/motion_native77.yaml": "動きの設定",
+    "weights/body_video_native77.yaml": "映像の設定",
+    "weights/vitpose.pth": "姿勢の補助",
+    "weights/yolox_humanart.onnx": "人の検出",
+    "soma/SOMA_neutral.npz": "体の形",
+    "soma/SOMA_template_rig.usda": "体の骨格",
+    "soma/SOMA_procedural_transforms.json": "体の補正",
+    "soma/correctives_model.pt": "体の補正モデル",
+    "soma/SOMAHand.npz": "手の形",
+    "soma/MHR/mhr_model_lod1.pt": "体のモデル",
+    "soma/MHR/base_body_lod1.obj": "体の外形",
+    "soma/MHR/SOMA_wrap_lod1.obj": "体の外形",
+    "weights/egohand_s060000.ckpt": "指の姿勢",
+    "weights/hand_detector.onnx": "手の検出",
+}
+
+# 取得中だけ進捗行を出す。カメラ起動時の追加インストールでは出さない
+_report = False
+_state = {"index": 0, "count": 1, "name": "", "emit": 0.0, "line": ""}
+
+_PIP_PROGRESS = re.compile(r"^Progress\s+(\d+)\s+of\s+(\d+)\s*$")
+_PERCENT = re.compile(r"(?<!\d)(\d{1,3})\s*%")
+_PHASES = (
+    "Collecting ",
+    "Downloading ",
+    "Installing ",
+    "Obtaining ",
+    "Cloning ",
+    "Receiving ",
+    "Resolving ",
+    "Compressing ",
+    "Using ",
+    "Successfully ",
+    "Building ",
+    "Preparing ",
+    "remote: ",
+)
+
+
+def label_of(relative):
+    """保存パスに対応する、画面用の短い名前。"""
+    return LABELS.get(relative.replace("\\", "/"), Path(relative).name)
+
+
+def format_bytes(size):
+    """バイト数を画面用の大きさにする。"""
+    if size >= 1024 ** 3:
+        return f"{size / 1024 ** 3:.1f} GB"
+    if size >= 1024 ** 2:
+        return f"{size / 1024 ** 2:.0f} MB"
+    if size >= 1024:
+        return f"{size / 1024:.0f} KB"
+    return f"{size} B"
+
+
+def progress(index, count, name, detail="", force=False):
+    """取得の進み具合。1 行は人が読める短い文（今の項目と、分かれば割合）。"""
+    if not _report:
+        return
+    count = max(int(count), 1)
+    index = max(int(index), 0)
+    detail = " ".join(str(detail).split())
+    if len(detail) > 80:
+        detail = detail[:77] + "..."
+    line = f"{index}/{count}  {name}"
+    if detail:
+        line += "  " + detail
+    now = time.monotonic()
+    changed = index != _state["index"] or name != _state["name"]
+    if line == _state["line"]:
+        return
+    # バイトの更新は間引き、項目が変わったときと終わりはすぐ出す
+    if not force and not changed and now - _state["emit"] < 0.4:
+        return
+    _state.update(index=index, count=count, name=name, emit=now, line=line)
+    print("PROGRESS: " + line, flush=True)
+
+
+def shorten(text):
+    """URL を落として、カードに収まる長さにする。"""
+    for token in ("https://", "http://"):
+        at = text.find(token)
+        if at >= 0:
+            text = text[:at].rstrip(" :(")
+    text = " ".join(text.split())
+    if len(text) > 64:
+        return text[:61] + "..."
+    return text
+
+
+def detail_from_output(text):
+    """子プロセスの 1 行を、画面に出してよい短い文言へする。不要なら None。"""
+    stripped = " ".join(text.split())
+    if not stripped or stripped.startswith("Requirement already satisfied"):
+        return None
+    match = _PIP_PROGRESS.match(stripped)
+    if match:
+        current = int(match.group(1))
+        total = int(match.group(2))
+        if total <= 0:
+            return format_bytes(current)
+        percent = min(100, current * 100 // total)
+        return f"{percent}%（{format_bytes(current)} / {format_bytes(total)}）"
+    percent = _PERCENT.search(stripped)
+    if percent and any(word in stripped for word in ("Receiving", "Resolving", "Compressing", "remote:")):
+        return f"{percent.group(1)}%  {shorten(stripped)}"
+    if stripped.startswith(_PHASES):
+        return shorten(stripped)
+    return None
 
 
 def sha256_file(path):
@@ -138,17 +440,27 @@ def sha256_file(path):
 
 
 def download(url, destination):
-    """公式 URL を destination へ書く。401/403 はアクセス権が必要な印。"""
+    """公式 URL を destination へ書く。401/403 はアクセス権が必要な印。進み具合も出す。"""
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_suffix(destination.suffix + ".part")
     request = urllib.request.Request(url, headers={"User-Agent": "VRCast-FBT"})
+    received = 0
+    total = 0
+    last = 0.0
     try:
         with urllib.request.urlopen(request, timeout=120) as response, temporary.open("wb") as output:
+            total = int(response.headers.get("Content-Length") or 0)
             while True:
-                block = response.read(1024 * 1024)
+                block = response.read(256 * 1024)
                 if not block:
                     break
                 output.write(block)
+                received += len(block)
+                now = time.monotonic()
+                if now - last < 0.4:
+                    continue
+                last = now
+                progress(_state["index"], _state["count"], _state["name"], byte_detail(received, total))
     except urllib.error.HTTPError as error:
         # 申請が必要な重みは、ファイルを残さず理由だけ返す
         if temporary.exists():
@@ -156,7 +468,86 @@ def download(url, destination):
         if error.code in (401, 403):
             raise PermissionError(f"access_required {url}") from error
         raise
+    progress(_state["index"], _state["count"], _state["name"], byte_detail(received, total), force=True)
     temporary.replace(destination)
+
+
+def byte_detail(received, total):
+    """受け取った大きさ。全体が分かれば割合も付ける。"""
+    if total > 0:
+        percent = min(100, received * 100 // total)
+        return f"{percent}%（{format_bytes(received)} / {format_bytes(total)}）"
+    return format_bytes(received)
+
+
+def stream_command(command, cwd=None):
+    """出力を改行と CR で区切り、取得中なら進捗へ載せる。終了コードを返す。"""
+    env = os.environ.copy()
+    env["PYTHONUNBUFFERED"] = "1"
+    env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
+    env["PIP_PROGRESS_BAR"] = "raw"
+    try:
+        process = subprocess.Popen(
+            command,
+            cwd=cwd,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            bufsize=0,
+        )
+    except OSError as error:
+        log("ERROR", str(error))
+        raise
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    pending = ""
+    latest = ""
+    assert process.stdout is not None
+
+    def take(piece):
+        nonlocal latest
+        detail = detail_from_output(piece)
+        if not detail:
+            return
+        latest = detail
+        progress(_state["index"], _state["count"], _state["name"], detail)
+
+    while True:
+        chunk = process.stdout.read(512)
+        if not chunk:
+            break
+        pending += decoder.decode(chunk)
+        while True:
+            cut = -1
+            for separator in ("\n", "\r"):
+                at = pending.find(separator)
+                if at >= 0 and (cut < 0 or at < cut):
+                    cut = at
+            if cut < 0:
+                break
+            take(pending[:cut])
+            pending = pending[cut + 1:]
+    tail = pending + decoder.decode(b"", final=True)
+    if tail.strip():
+        take(tail)
+    code = process.wait()
+    # 間引いて捨てた最後の割合も、終わりには出す
+    if latest:
+        progress(_state["index"], _state["count"], _state["name"], latest, force=True)
+    if code != 0:
+        log("WARN", f"command failed ({code})")
+    return code
+
+
+def run_checked(command, cwd=None):
+    """失敗したら例外にする。"""
+    code = stream_command(command, cwd=cwd)
+    if code != 0:
+        raise subprocess.CalledProcessError(code, command)
+
+
+def pip_command(python, *args):
+    """割合が行で出る pip。コンソールが無くても Progress 行を出す。"""
+    return [str(python), "-m", "pip", *args, "--progress-bar", "raw"]
 
 
 def extract_onnx(archive_path, destination):
@@ -192,70 +583,80 @@ def ensure_camera_packages():
     if not missing:
         return
     log("INFO", "installing " + " ".join(missing))
-    subprocess.check_call([sys.executable, "-m", "pip", "install", *missing])
+    run_checked(pip_command(sys.executable, "install", *missing))
 
 
 def install_cuda_torch(python):
     """この Python で取れる CUDA 版 PyTorch を入れる。どれも無ければ失敗させる。"""
     index = "https://download.pytorch.org/whl/cu126"
     for packages in CUDA_TORCH:
-        result = subprocess.run(
-            [str(python), "-m", "pip", "install", *packages, "--index-url", index],
-            check=False,
-        )
-        if result.returncode == 0:
+        progress(_state["index"], _state["count"], "PyTorch を取得しています", force=True)
+        code = stream_command(pip_command(python, "install", *packages, "--index-url", index))
+        if code == 0:
             log("INFO", " ".join(packages))
             return
     raise RuntimeError("torch_unavailable")
 
 
-def ensure_environment():
+def ensure_environment(root):
     """仮想環境を作り、CUDA 版 PyTorch のあと GEM を入れる。render extra は入れない。"""
     python = venv_python()
+    index = _state["index"]
+    count = _state["count"]
     if not python.exists():
+        _minor, base = base_python()
+        if base is None:
+            raise RuntimeError("python_unsupported")
         log("INFO", "creating the GEM-X virtual environment")
-        subprocess.check_call([sys.executable, "-m", "venv", str(python.parent.parent)])
-    subprocess.check_call([str(python), "-m", "pip", "install", "--upgrade", "pip"])
+        progress(index, count, "Python の環境を作っています", force=True)
+        run_checked([str(base), "-m", "venv", str(python.parent.parent)])
+    if venv_minor(python) not in SUPPORTED_MINORS:
+        raise RuntimeError("python_unsupported")
+    progress(index, count, "pip を更新しています", force=True)
+    run_checked(pip_command(python, "install", "--upgrade", "pip"))
     # カメラは PyTorch が無くても開く。先に入れて、取得が途中で止まってもプレビューは動くようにする
-    subprocess.check_call([
-        str(python), "-m", "pip", "install",
-        "opencv-python>=4.8,<5", "pygrabber>=0.2",
-    ])
+    progress(index, count, "カメラ用のパッケージを入れています", force=True)
+    run_checked(pip_command(python, "install", "opencv-python>=4.8,<5", "pygrabber>=0.2"))
     # GEM を入れる前に CUDA 版を入れる（後から CPU 版で上書きされないようにする）
     install_cuda_torch(python)
-    subprocess.check_call([
-        str(python), "-m", "pip", "install",
-        "huggingface_hub", "onnxruntime",
-    ])
-    source = model_dir(None) / "src" / "GEM-X"
+    progress(index, count, "追加のパッケージを入れています", force=True)
+    run_checked(pip_command(python, "install", "huggingface_hub", "onnxruntime>=1.20,<2"))
+    source = Path(root) / "src" / "GEM-X"
     if not (source / "pyproject.toml").exists() and not (source / "setup.py").exists():
         source.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.check_call([
-            "git", "clone", "--depth", "1", "https://github.com/NVlabs/GEM-X.git", str(source),
-        ])
+        progress(index, count, "GEM-X を取得しています", force=True)
+        run_checked(["git", "clone", "--depth", "1", "https://github.com/NVlabs/GEM-X.git", str(source)])
     # Hand 用の追加依存は仮想環境内に留める。Open3D の render は Windows では入れない
-    subprocess.check_call([str(python), "-m", "pip", "install", "-e", ".[video,hand]"], cwd=str(source))
+    progress(index, count, "GEM-X を入れています", force=True)
+    run_checked(pip_command(python, "install", "-e", ".[video,hand]"), cwd=str(source))
     return python
 
 
 def install(explicit_dir):
     """環境と公式ファイルを揃え、マニフェストを書く。"""
+    global _report
     root = model_dir(explicit_dir)
     root.mkdir(parents=True, exist_ok=True)
+    log("INFO", f"model dir {root}")
     (root / "LICENSE-NOTICES.txt").write_text(NOTICE, encoding="utf-8")
-    progress(0, len(FILES) + 1, "python")
-    ensure_environment()
+    _report = True
+    total = len(FILES) + 1
+    progress(1, total, "Python の環境を準備しています", force=True)
+    ensure_environment(root)
     manifest = {"files": {}}
-    for index, (relative, url, license_name, zipped) in enumerate(FILES, start=1):
-        progress(index, len(FILES) + 1, relative)
+    for index, (relative, url, license_name, zipped) in enumerate(FILES, start=2):
+        name = label_of(relative)
+        progress(index, total, name, force=True)
         destination = root / relative
         if zipped:
             archive = root / "weights" / "yolox_humanart.zip"
             download(url, archive)
+            progress(index, total, name, "展開しています", force=True)
             extract_onnx(archive, destination)
             archive.unlink(missing_ok=True)
         else:
             download(url, destination)
+        progress(index, total, name, "100%  確認しています", force=True)
         manifest["files"][relative.replace("\\", "/")] = {
             "sha256": sha256_file(destination),
             "url": url,
@@ -263,6 +664,7 @@ def install(explicit_dir):
         }
         log("INFO", f"saved {relative}")
     (root / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    progress(total, total, "取得が完了しました", "100%", force=True)
     log("INFO", "model install finished")
     return 0
 

@@ -126,11 +126,21 @@ namespace VRCast.Tracking
             if (_process != null && _process.HasExited)
             {
                 int code = _process.ExitCode;
+                bool install = _mode == "install";
                 StopProcess();
-                Status = $"Exited ({code})";
                 IsInstalling = false;
                 _nextStart = Time.unscaledTime + RestartInterval;
-                VRCastLog.Warning(LogCategory, Status);
+                // 取得が終わったあとに Exited (0) と出すと、失敗に見える
+                if (install && code == 0)
+                {
+                    Status = "Installed";
+                    VRCastLog.Info(LogCategory, Status);
+                }
+                else
+                {
+                    Status = $"Exited ({code})";
+                    VRCastLog.Warning(LogCategory, Status);
+                }
             }
 
             if (IsInstalling)
@@ -190,6 +200,10 @@ namespace VRCast.Tracking
                 _process = NativeProcess.Start(python, args, Path.GetDirectoryName(script), Encoding.UTF8, OnLine);
                 _mode = mode;
                 Status = mode == "install" ? "Installing" : "Starting";
+                if (mode != "install")
+                {
+                    InstallProgress = string.Empty;
+                }
                 VRCastLog.Info(LogCategory, $"Started {python} {args}");
                 if (mode != "install")
                 {
@@ -580,19 +594,124 @@ namespace VRCast.Tracking
                 return _settings.experimentalFbtPython;
             }
 
-            string venv = Path.Combine(ModelDirectoryParent(), "python", "gem-x", "Scripts", "python.exe");
-            if (File.Exists(venv))
+            string root = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VRCast", "python");
+            foreach (int minor in new[] { 12, 13, 11, 14, 10 })
             {
-                return venv;
+                string preferred = Path.Combine(root, "gem-x-" + minor, "Scripts", "python.exe");
+                if (IsSupportedVenv(preferred))
+                {
+                    return preferred;
+                }
             }
 
-            string py = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "py.exe");
-            return File.Exists(py) ? py : null;
+            string legacy = Path.Combine(root, "gem-x", "Scripts", "python.exe");
+            if (IsSupportedVenv(legacy))
+            {
+                return legacy;
+            }
+
+            foreach (string installed in InstalledPythonExecutables())
+            {
+                if (File.Exists(installed))
+                {
+                    return installed;
+                }
+            }
+
+            return PyLauncher();
+        }
+
+        /// <summary>
+        /// 公式の Python が入っていれば true。3.15 だけのときは py.exe が見つかるので true になり、
+        /// 取得側が python_unsupported を返す。
+        /// </summary>
+        public bool PythonInstalled => PythonExecutable() != null;
+
+        /// <summary>
+        /// 公式インストーラーが置く python.exe。3.12、3.13、3.11、3.14、3.10 の順。
+        /// </summary>
+        private static IEnumerable<string> InstalledPythonExecutables()
+        {
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string programs = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            foreach (int minor in new[] { 12, 13, 11, 14, 10 })
+            {
+                string folder = "Python3" + minor;
+                yield return Path.Combine(local, "Programs", "Python", folder, "python.exe");
+                yield return Path.Combine(programs, folder, "python.exe");
+                yield return Path.Combine("C:\\", folder, "python.exe");
+            }
+        }
+
+        /// <summary>
+        /// py ランチャー。全ユーザー向けは Windows フォルダ、自分だけ向けは LocalAppData。
+        /// </summary>
+        private static string PyLauncher()
+        {
+            string windows = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "py.exe");
+            if (File.Exists(windows))
+            {
+                return windows;
+            }
+
+            string perUser = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Programs", "Python", "Launcher", "py.exe");
+            return File.Exists(perUser) ? perUser : null;
         }
 
         public static string ModelDirectory()
         {
+            // ビルドしたアプリでは exe の隣。VRCast_Data/models/GEM-X
+            if (!Application.isEditor)
+            {
+                return Path.Combine(Application.dataPath, "models", "GEM-X");
+            }
+
             return Path.Combine(ModelDirectoryParent(), "models", "GEM-X");
+        }
+
+        /// <summary>
+        /// pyvenv.cfg が 3.10〜3.14 なら true。3.15 には onnxruntime の wheel が無い。
+        /// </summary>
+        private static bool IsSupportedVenv(string pythonExe)
+        {
+            if (string.IsNullOrEmpty(pythonExe) || !File.Exists(pythonExe))
+            {
+                return false;
+            }
+
+            string scripts = Path.GetDirectoryName(pythonExe);
+            string cfg = Path.Combine(Path.GetDirectoryName(scripts) ?? string.Empty, "pyvenv.cfg");
+            if (!File.Exists(cfg))
+            {
+                return false;
+            }
+
+            foreach (string line in File.ReadAllLines(cfg))
+            {
+                if (!line.StartsWith("version", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                int eq = line.IndexOf('=');
+                if (eq < 0)
+                {
+                    return false;
+                }
+
+                string[] parts = line.Substring(eq + 1).Trim().Split('.');
+                if (parts.Length < 2 || parts[0] != "3" || !int.TryParse(parts[1], out int minor))
+                {
+                    return false;
+                }
+
+                return minor == 10 || minor == 11 || minor == 12 || minor == 13 || minor == 14;
+            }
+
+            return false;
         }
 
         private static string ModelDirectoryParent()

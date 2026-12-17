@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from fbt_install import ensure_camera_packages, install, log, model_dir, verify
+from fbt_install import ensure_camera_packages, install, log, model_dir, relaunch_if_needed, verify
 
 
 def parse_arguments():
@@ -335,6 +335,10 @@ def current_status(args, model, device, motion, input_fps, infer_fps, infer_ms, 
 
 def main():
     """一覧、取得、カメラの入り口。"""
+    # 3.15 には onnxruntime が無い。対応する版で同じ引数をやり直してから続ける
+    switched = relaunch_if_needed()
+    if switched is not None:
+        return switched
     args = parse_arguments()
     if args.list_cameras:
         try:

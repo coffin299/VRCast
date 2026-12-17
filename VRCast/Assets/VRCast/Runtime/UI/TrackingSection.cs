@@ -1641,6 +1641,172 @@ namespace VRCast.UI
         }
 
         /// <summary>
+        /// 取得中の状態名。内部の英語トークンは、画面の言語にする。
+        /// </summary>
+        private static string DescribeFbtStatus(string status)
+        {
+            switch (status)
+            {
+                case "Installing":
+                    return Loc.T("Downloading", "取得中", "받는 중", "下载中", "下載中");
+                case "Installed":
+                    return Loc.T("Download finished", "取得しました", "받기가 끝났습니다", "下载完成", "下載完成");
+                case "Starting":
+                    return Loc.T("Starting", "起動しています", "시작 중", "正在启动", "正在啟動");
+                case "Stopped":
+                    return Loc.T("Stopped", "停止", "중지", "已停止", "已停止");
+                case "Not started":
+                    return Loc.T("Not started", "未開始", "시작 안 함", "未开始", "未開始");
+                case "python_missing":
+                    return Loc.T("Python is not installed", "Python がありません", "Python이 없습니다", "未安装 Python", "未安裝 Python");
+                case "python_unsupported":
+                    return Loc.T("This Python cannot be used", "この Python では使えません", "이 Python은 사용할 수 없습니다", "此 Python 无法使用", "此 Python 無法使用");
+                default:
+                    return status;
+            }
+        }
+
+        /// <summary>
+        /// モデル取得の項目と割合。割合がまだ無いあいだは、動く帯だけ出す。
+        /// </summary>
+        private void DrawFbtInstallProgress()
+        {
+            if (_fbt == null || !_fbt.IsInstalling)
+            {
+                return;
+            }
+
+            string text = _fbt.InstallProgress;
+            if (string.IsNullOrEmpty(text) || text == "Starting")
+            {
+                GuiControls.Hint(Loc.T("Preparing…", "準備しています…", "준비 중…", "正在准备…", "正在準備…"));
+                DrawFbtInstallMeter(-1f);
+                return;
+            }
+
+            if (!FbtPacket.TryParseInstallProgress(text, out FbtInstallProgress progress))
+            {
+                GuiControls.Hint(text);
+                DrawFbtInstallMeter(-1f);
+                return;
+            }
+
+            string label = progress.Count > 0
+                ? progress.Index + "/" + progress.Count + "  " + progress.Label
+                : progress.Label;
+            GuiControls.Hint(label);
+            DrawFbtInstallMeter(progress.ItemFraction);
+        }
+
+        /// <summary>
+        /// 取得の横棒。fraction が 0 未満のときは、割合の代わりに動く帯を描く。
+        /// </summary>
+        private static void DrawFbtInstallMeter(float fraction)
+        {
+            // カードの幅を押し広げない
+            Rect row = GUILayoutUtility.GetRect(1f, 12f, GUILayout.MinWidth(0f), GUILayout.ExpandWidth(true));
+            if (Event.current.type != EventType.Repaint)
+            {
+                return;
+            }
+
+            UiTheme theme = UiTheme.Current;
+            Color previous = GUI.color;
+            GUI.color = theme != null ? theme.Divider : new Color(0f, 0f, 0f, 0.25f);
+            GUI.DrawTexture(row, Texture2D.whiteTexture);
+            Color fillColor = theme != null && theme.Dark
+                ? new Color32(196, 124, 72, 255)
+                : new Color32(166, 98, 52, 255);
+            Rect fill = row;
+            if (fraction >= 0f)
+            {
+                fill.width = row.width * Mathf.Clamp01(fraction);
+            }
+            else
+            {
+                float band = Mathf.Max(24f, row.width * 0.28f);
+                float span = Mathf.Max(0f, row.width - band);
+                float x = span * Mathf.PingPong(Time.unscaledTime * 0.65f, 1f);
+                fill = new Rect(row.x + x, row.y, Mathf.Min(band, row.width), row.height);
+            }
+
+            if (fill.width > 0.5f)
+            {
+                GUI.color = fillColor;
+                GUI.DrawTexture(fill, Texture2D.whiteTexture);
+            }
+
+            GUI.color = previous;
+        }
+
+        /// <summary>
+        /// ライセンス名を押すと原文を開く。長い1行にせず、カードの幅を押し広げない。
+        /// </summary>
+        private static void DrawFbtLicenseLinks()
+        {
+            LicenseLink("NVIDIA Open Model License",
+                "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/");
+            GUILayout.BeginHorizontal();
+            LicenseLink("Apache-2.0", "https://www.apache.org/licenses/LICENSE-2.0");
+            LicenseLink("OpenMDW-1.1", "https://openmdw.ai/license/1.1/");
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            LicenseLink("SOMA-X", "https://huggingface.co/nvidia/SOMA-X");
+            LicenseLink("HumanArt", "https://github.com/open-mmlab/mmpose/blob/main/LICENSE");
+            GUILayout.EndHorizontal();
+            LicenseLink(Loc.T("Hand detector", "手の検出", "손 검출", "手部检测", "手部偵測"),
+                "https://huggingface.co/nvidia/RT-DETR-Hand-Detector-v1");
+        }
+
+        /// <summary>
+        /// Python が無い、または 3.15 だけで使えないときに、公式の入れ方を出す。
+        /// </summary>
+        private void DrawFbtPythonNotice()
+        {
+            if (_fbt == null)
+            {
+                return;
+            }
+
+            bool unsupported = _fbt.Status == "python_unsupported";
+            if (_fbt.PythonInstalled && !unsupported)
+            {
+                return;
+            }
+
+            GuiControls.Hint(Loc.T(
+                "Install Python 3.14 (3.12 or 3.13 also works). Python 3.15 cannot be used.",
+                "Python 3.14 を入れてください（3.12 か 3.13 でも可）。3.15 は使えません。",
+                "Python 3.14를 설치하세요 (3.12나 3.13도 가능). 3.15는 사용할 수 없습니다.",
+                "请安装 Python 3.14（3.12 或 3.13 也可以）。不能使用 3.15。",
+                "請安裝 Python 3.14（3.12 或 3.13 也可以）。不能使用 3.15。"));
+            GuiControls.Hint(Loc.T(
+                "Use the official 64-bit Windows installer. Then press Download models.",
+                "公式の Windows 版（64-bit）です。入れたら「モデルを取得」を押してください。",
+                "공식 Windows 버전(64-bit)입니다. 설치한 뒤 모델 받기를 누르세요.",
+                "请用官方的 64 位 Windows 安装包。安装后按下载模型。",
+                "請用官方的 64 位元 Windows 安裝檔。安裝後按下載模型。"));
+            if (GUILayout.Button(
+                Loc.T("Get Python 3.14", "Python 3.14 を入手", "Python 3.14 받기", "获取 Python 3.14", "取得 Python 3.14"),
+                GUILayout.MinWidth(0f), GUILayout.ExpandWidth(true)))
+            {
+                Application.OpenURL("https://www.python.org/ftp/python/3.14.11/python-3.14.11-amd64.exe");
+            }
+        }
+
+        /// <summary>
+        /// ライセンス名のボタン。押されたらその原文を開く。
+        /// </summary>
+        private static void LicenseLink(string label, string url)
+        {
+            GUIStyle style = new GUIStyle(GUI.skin.button) { wordWrap = true };
+            if (GUILayout.Button(label, style, GUILayout.MinWidth(0f), GUILayout.ExpandWidth(true)))
+            {
+                Application.OpenURL(url);
+            }
+        }
+
+        /// <summary>
         /// 実験的な全身トラッキング。通常のトラッキングが OFF でも、取得と状態はここから行う。
         /// </summary>
         private void DrawExperimentalFbt()
@@ -1668,13 +1834,8 @@ namespace VRCast.UI
                 _fbtLicenseAccepted,
                 Loc.T("I have reviewed the licenses", "ライセンスを確認した",
                     "라이선스를 확인했습니다", "已确认许可", "已確認授權"));
-            GuiControls.Hint("NVIDIA Open Model License、Apache-2.0、OpenMDW-1.1");
-            GuiControls.Hint(Loc.T(
-                "SOMA, HumanArt, hand detector",
-                "SOMA、HumanArt、手の検出",
-                "SOMA, HumanArt, 손 검출",
-                "SOMA、HumanArt、手部检测",
-                "SOMA、HumanArt、手部偵測"));
+            DrawFbtLicenseLinks();
+            DrawFbtPythonNotice();
             GUI.enabled = _fbt != null && _fbtLicenseAccepted && !_fbt.IsInstalling;
             if (GUILayout.Button(Loc.T("Download models", "モデルを取得", "모델 받기", "下载模型", "下載模型")))
             {
@@ -1688,11 +1849,8 @@ namespace VRCast.UI
                 return;
             }
 
-            GuiControls.Hint(Loc.T("Status", "状態", "상태", "状态", "狀態") + ": " + _fbt.Status);
-            if (!string.IsNullOrEmpty(_fbt.InstallProgress))
-            {
-                GuiControls.Hint(_fbt.InstallProgress);
-            }
+            GuiControls.Hint(Loc.T("Status", "状態", "상태", "状态", "狀態") + ": " + DescribeFbtStatus(_fbt.Status));
+            DrawFbtInstallProgress();
 
             FbtStatusMessage status = _fbt.LatestStatus;
             if (status != null)
