@@ -112,6 +112,7 @@ def capture_loop(capture, latest, stop, parent, lost):
 
 def run_camera(args):
     """カメラを開き、姿勢だけを送る。"""
+    log("INFO", "checking camera runtime dependencies")
     ensure_camera_packages()
     import cv2
 
@@ -129,6 +130,7 @@ def run_camera(args):
         })
         log("ERROR", "camera_busy")
         return 2
+    log("INFO", f"camera opened: {args.camera} ({args.width}x{args.height} @ {args.fps} fps)")
 
     stop = threading.Event()
     latest = Latest()
@@ -145,13 +147,15 @@ def run_camera(args):
     if ready:
         try:
             from fbt_infer import PoseEngine
-            engine = PoseEngine(root)
+            engine = PoseEngine(root, progress=lambda message: log("INFO", message))
             loaded = engine.load()
             device = engine.device
             motion = engine.motion
             if not loaded and engine.error:
                 reason = engine.error
                 log("WARN", engine.error)
+            else:
+                log("INFO", f"inference models ready on {device}")
         except Exception as error:  # noqa: BLE001 - 推論不能でもカメラは続ける
             engine = None
             reason = "infer_failed"

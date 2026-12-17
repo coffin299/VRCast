@@ -128,8 +128,9 @@ def matrix_to_quaternion(matrix):
 class PoseEngine:
     """重みが揃っているときだけ GEM を読み、最新フレームを 1 枚推論する。"""
 
-    def __init__(self, model_root):
+    def __init__(self, model_root, progress=None):
         self.model_root = model_root
+        self.progress = progress
         self.device = "cpu"
         self.motion = "unavailable_streaming"
         self._body = None
@@ -142,6 +143,7 @@ class PoseEngine:
 
     def load(self):
         """Body Pose と軽量な MediaPipe Hand Landmarker を読み込む。"""
+        self._report("Loading PyTorch and MediaPipe")
         import torch
         import mediapipe as mp
         from mediapipe.tasks import python as mp_python
@@ -152,6 +154,7 @@ class PoseEngine:
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         weights = self.model_root / "weights"
         soma = self.model_root / "soma"
+        self._report(f"Loading GEM-X Body Pose on {self.device}")
         self._body, _release = load_predictor(
             str(weights / "body_s240000.ckpt"),
             task="body",
@@ -159,6 +162,7 @@ class PoseEngine:
             soma_assets=str(soma),
             device=self.device,
         )
+        self._report("GEM-X Body Pose loaded; preparing person detector")
         # SOMA の geometry/runtime は初回 predict まで遅延初期化のため、
         # ここでは触らず、関節位置が生成された後に名前を取得する。
         self._names = None
@@ -167,6 +171,7 @@ class PoseEngine:
         self._detector = YOLOXONNX(str(weights / "yolox_humanart.onnx"), device="cpu")
         hand_path = self.model_root / "models" / "hand_landmarker.task"
         if hand_path.exists():
+            self._report("Loading MediaPipe Hand Landmarker")
             self._mp = mp
             self._hand = mp_vision.HandLandmarker.create_from_options(
                 mp_vision.HandLandmarkerOptions(
@@ -183,7 +188,13 @@ class PoseEngine:
             self.error = self.error or "hand_model_missing"
         # 公式の motion-video は動画ファイル向けなので、ライブでは使わない
         self.motion = "unavailable_streaming"
+        self._report("Inference models loaded")
         return self.error is None
+
+    def _report(self, message):
+        """長いモデル初期化の現在位置を Sidecar のログへ送る。"""
+        if self.progress is not None:
+            self.progress(message)
 
     @staticmethod
     def _joint_names(predictor):
