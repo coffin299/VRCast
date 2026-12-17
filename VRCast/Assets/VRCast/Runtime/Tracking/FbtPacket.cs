@@ -141,9 +141,10 @@ namespace VRCast.Tracking
             }
 
             var joints = new FbtJoint[message.joints != null ? message.joints.Length : 0];
+            bool mediaPipe = message.model == "mediapipe_blazepose";
             for (int index = 0; index < joints.Length; index++)
             {
-                joints[index] = Convert(message.joints[index]);
+                joints[index] = Convert(message.joints[index], mediaPipe);
             }
 
             long timestamp = 0;
@@ -164,11 +165,14 @@ namespace VRCast.Tracking
             return true;
         }
 
-        private static FbtJoint Convert(FbtJointMessage message)
+        private static FbtJoint Convert(FbtJointMessage message, bool mediaPipe)
         {
             // 配列が欠けていれば、その関節は位置も回転も使わない
+            Vector3 sourcePosition = message.position != null && message.position.Length >= 3
+                ? new Vector3(message.position[0], message.position[1], message.position[2])
+                : Vector3.zero;
             Vector3 position = message.position != null && message.position.Length >= 3
-                ? FbtAxes.ToUnityPosition(new Vector3(message.position[0], message.position[1], message.position[2]))
+                ? mediaPipe ? FbtAxes.ToUnityMediaPipePosition(sourcePosition) : FbtAxes.ToUnityPosition(sourcePosition)
                 : Vector3.zero;
             Quaternion rotation = message.rotation != null && message.rotation.Length >= 4
                 ? FbtAxes.ToUnityRotation(new Quaternion(

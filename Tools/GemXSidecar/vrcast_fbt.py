@@ -23,6 +23,7 @@ def parse_arguments():
     parser.add_argument("-w", "--width", type=int, default=1920)
     parser.add_argument("--height", type=int, default=1080)
     parser.add_argument("--fps", type=int, default=30)
+    parser.add_argument("--delegate", choices=("cpu", "gpu"), default="gpu")
     parser.add_argument("--pose-port", type=int, default=39741)
     parser.add_argument("--parent-pid", type=int, default=0)
     parser.add_argument("--model-dir", default="")
@@ -149,7 +150,7 @@ def run_camera(args):
         try:
             from fbt_infer import PoseEngine
 
-            engine = PoseEngine(root)
+            engine = PoseEngine(root, delegate=args.delegate)
             phase = {"message": "Starting inference models", "started": time.monotonic()}
             phase_lock = threading.Lock()
             progress_stop = threading.Event()

@@ -16,9 +16,10 @@ class PoseEngine:
         "little": (17, 18, 19, 20),
     }
 
-    def __init__(self, model_root, progress=None):
+    def __init__(self, model_root, progress=None, delegate="gpu"):
         self.model_root = model_root
         self.progress = progress
+        self.preferred_delegate = "gpu" if str(delegate).lower() == "gpu" else "cpu"
         self.device = "initializing"
         self.pose_device = "cpu"
         self.hand_device = "cpu"
@@ -81,23 +82,29 @@ class PoseEngine:
             self.error = "hand_model_missing"
             return False
 
-        self._report("MediaPipe: initializing BlazePose GHUM Heavy on GPU")
+        pose_delegate = delegate_type.GPU if self.preferred_delegate == "gpu" else delegate_type.CPU
+        self._report(f"MediaPipe: initializing BlazePose GHUM Heavy on {self.preferred_delegate.upper()}")
         try:
             self._pose = mp_vision.PoseLandmarker.create_from_options(
-                self._options(mp_python, mp_vision, pose_path, "pose", delegate_type.GPU))
-            self.pose_device = "GPU"
+                self._options(mp_python, mp_vision, pose_path, "pose", pose_delegate))
+            self.pose_device = self.preferred_delegate.upper()
         except (RuntimeError, ValueError) as error:
+            if self.preferred_delegate != "gpu":
+                raise
             self._report(f"BlazePose GPU unavailable; retrying on CPU ({error})")
             self._pose = mp_vision.PoseLandmarker.create_from_options(
                 self._options(mp_python, mp_vision, pose_path, "pose", delegate_type.CPU))
             self.pose_device = "CPU"
 
-        self._report("MediaPipe: initializing Hand Landmarker on GPU")
+        hand_delegate = delegate_type.GPU if self.preferred_delegate == "gpu" else delegate_type.CPU
+        self._report(f"MediaPipe: initializing Hand Landmarker on {self.preferred_delegate.upper()}")
         try:
             self._hand = mp_vision.HandLandmarker.create_from_options(
-                self._options(mp_python, mp_vision, hand_path, "hand", delegate_type.GPU))
-            self.hand_device = "GPU"
+                self._options(mp_python, mp_vision, hand_path, "hand", hand_delegate))
+            self.hand_device = self.preferred_delegate.upper()
         except (RuntimeError, ValueError) as error:
+            if self.preferred_delegate != "gpu":
+                raise
             self._report(f"Hand Landmarker GPU unavailable; retrying on CPU ({error})")
             self._hand = mp_vision.HandLandmarker.create_from_options(
                 self._options(mp_python, mp_vision, hand_path, "hand", delegate_type.CPU))
@@ -109,8 +116,8 @@ class PoseEngine:
 
     @staticmethod
     def _camera_point(landmark):
-        # MediaPipe world landmarks are X-right/Y-up/Z-depth; packets use OpenCV camera axes.
-        return np.asarray([landmark.x, -landmark.y, landmark.z], dtype=np.float32)
+        # Keep MediaPipe world coordinates intact; the Unity packet reader applies its dedicated basis transform.
+        return np.asarray([landmark.x, landmark.y, landmark.z], dtype=np.float32)
 
     @staticmethod
     def _visibility(landmark):

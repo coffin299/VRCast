@@ -568,7 +568,8 @@ namespace VRCast.Tracking
         private string LaunchKey()
         {
             return _settings.experimentalFbtCameraIndex + ":" + _settings.experimentalFbtWidth + "x"
-                + _settings.experimentalFbtHeight + "@" + _settings.experimentalFbtFps;
+                + _settings.experimentalFbtHeight + "@" + _settings.experimentalFbtFps
+                + ("|" + (_settings.experimentalFbtUseGpu ? "gpu" : "cpu"));
         }
 
         private string CameraArguments()
@@ -578,6 +579,7 @@ namespace VRCast.Tracking
                 + " -w " + _settings.experimentalFbtWidth
                 + " --height " + _settings.experimentalFbtHeight
                 + " --fps " + _settings.experimentalFbtFps
+                + " --delegate " + (_settings.experimentalFbtUseGpu ? "gpu" : "cpu")
                 + " --pose-port " + PosePort
                 + " --parent-pid " + _parentPid
                 + " --model-dir \"" + ModelDirectory() + "\"";

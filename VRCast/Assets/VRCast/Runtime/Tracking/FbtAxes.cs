@@ -21,6 +21,14 @@ namespace VRCast.Tracking
         }
 
         /// <summary>
+        /// MediaPipe world coordinates use a different vertical/depth basis from the legacy camera packet.
+        /// </summary>
+        public static Vector3 ToUnityMediaPipePosition(Vector3 world)
+        {
+            return new Vector3(world.x, -world.y, world.z);
+        }
+
+        /// <summary>
         /// カメラ座標の回転を、同じ基底変換で Unity の回転にする。
         /// </summary>
         public static Quaternion ToUnityRotation(Quaternion camera)

@@ -521,6 +521,7 @@ namespace VRCast.Core
 
         // 実験的な全身トラッキング（1 台の Web カメラと GEM-X。既定 OFF。重みはこの PC へ初回だけ取得する）
         public bool experimentalFbtEnabled;
+        public bool experimentalFbtUseGpu = true;
         public int experimentalFbtWidth = 1920;
         public int experimentalFbtHeight = 1080;
         public int experimentalFbtFps = 30;

@@ -37,15 +37,28 @@ def configure_stdio():
 
 configure_stdio()
 
-# 取得先の説明（確認画面と同じ名前を、保存先の NOTICE にも残す）
+# 保存先に書き出すモデル・実行時ライブラリの NOTICE。
 NOTICE = """\
-VRCast does not redistribute these files. They were downloaded by the user
-from the official locations below.
+VRCast Experimental Full-Body Tracking uses the following models and
+Python packages. Model and package files are fetched onto the user's PC
+when the user selects Download Models; they are not bundled with VRCast.
 
-- MediaPipe Pose Landmarker Heavy and Hand Landmarker models: Apache License 2.0.
+Models:
+- MediaPipe Pose Landmarker Heavy (BlazePose GHUM 3D): Apache License 2.0.
+- MediaPipe Hand Landmarker: Apache License 2.0.
+
+Python packages installed for camera capture and inference:
+- mediapipe (MediaPipe Tasks): Apache License 2.0.
+- opencv-python (OpenCV Python bindings): Apache License 2.0.
+- pygrabber (Windows DirectShow camera enumeration): MIT License.
+
+Transitive Python package dependencies are installed by pip. Refer to their
+package metadata and included license files for their respective notices.
 
 Sources:
 https://github.com/google-ai-edge/mediapipe
+https://github.com/opencv/opencv-python
+https://pypi.org/project/pygrabber/
 https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/latest/pose_landmarker_heavy.task
 https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task
 """

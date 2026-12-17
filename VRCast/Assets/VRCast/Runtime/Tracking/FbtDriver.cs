@@ -17,6 +17,8 @@ namespace VRCast.Tracking
         private const float LostSeconds = 0.5f;
         private const float MinCutoff = 1.2f;
         private const float Beta = 0.4f;
+        private const float LandmarkMinCutoff = 0.65f;
+        private const float LandmarkBeta = 0.12f;
 
         private static readonly Dictionary<string, HumanBodyBones> Roles = CreateRoles();
         private static readonly (HumanBodyBones Bone, string Start, string End, HumanBodyBones Child)[] LandmarkSegments =
@@ -86,11 +88,14 @@ namespace VRCast.Tracking
         private Quaternion[] _base;
         private Quaternion[] _written;
         private Vector3[] _restDirections;
+        private Vector3 _restLateralDirection;
         private Vector3 _hipsBase;
         private Vector3 _hipsWritten;
         private bool _applied;
         private float _weight;
         private int _lastFrame = -1;
+        private long _lastLandmarkTimestampNs;
+        private bool _landmarkFrame;
         private readonly FbtVectorSmoother _hipFilter = new FbtVectorSmoother();
 
         /// <summary>
@@ -171,6 +176,13 @@ namespace VRCast.Tracking
 
                 _restDirections[bone] = transform.InverseTransformDirection(direction.normalized);
             }
+
+            Transform leftLeg = _bones[(int)HumanBodyBones.LeftUpperLeg];
+            Transform rightLeg = _bones[(int)HumanBodyBones.RightUpperLeg];
+            if (leftLeg != null && rightLeg != null)
+            {
+                _restLateralDirection = transform.InverseTransformDirection((rightLeg.position - leftLeg.position).normalized);
+            }
         }
 
         private void Update()
@@ -232,7 +244,8 @@ namespace VRCast.Tracking
 
         private void UpdateTargets(FbtFrame frame)
         {
-            if (frame.Model == "mediapipe_blazepose")
+            _landmarkFrame = frame.Model == "mediapipe_blazepose";
+            if (_landmarkFrame)
             {
                 UpdateLandmarkTargets(frame);
                 return;
@@ -295,6 +308,13 @@ namespace VRCast.Tracking
 
         private void UpdateLandmarkTargets(FbtFrame frame)
         {
+            float sampleDt = Time.deltaTime;
+            if (_lastLandmarkTimestampNs > 0 && frame.TimestampNs > _lastLandmarkTimestampNs)
+            {
+                sampleDt = Mathf.Clamp((frame.TimestampNs - _lastLandmarkTimestampNs) / 1_000_000_000f, 1f / 120f, 0.5f);
+            }
+
+            _lastLandmarkTimestampNs = frame.TimestampNs;
             for (int bone = 0; bone < _drive.Length; bone++)
             {
                 _drive[bone] = false;
@@ -330,7 +350,7 @@ namespace VRCast.Tracking
                 Vector3 delta = hip - neutralHip;
                 delta = Quaternion.Euler(0f, -_settings.experimentalFbtYaw, 0f) * delta;
                 _hipDelta = _hipFilter.Filter(delta * Mathf.Max(0.25f, _settings.experimentalFbtScale),
-                    Time.deltaTime, MinCutoff, Beta);
+                    sampleDt, LandmarkMinCutoff, LandmarkBeta);
             }
 
             var desiredWorld = new Quaternion[_bones.Length];
@@ -354,7 +374,12 @@ namespace VRCast.Tracking
                     continue;
                 }
 
-                desiredWorld[bone] = Quaternion.FromToRotation(_restDirections[bone], direction.normalized);
+                desiredWorld[bone] = IsLegBone(segment.Bone)
+                    && points.TryGetValue("left_upper_leg", out Vector3 leftHip)
+                    && points.TryGetValue("right_upper_leg", out Vector3 rightHip)
+                    ? AlignDirectionAndPole(_restDirections[bone], direction.normalized,
+                        _restLateralDirection, rightHip - leftHip)
+                    : Quaternion.FromToRotation(_restDirections[bone], direction.normalized);
                 _drive[bone] = true;
                 _seen[bone] = true;
                 _lostAt[bone] = 0f;
@@ -385,6 +410,31 @@ namespace VRCast.Tracking
             return role.StartsWith("right_", StringComparison.Ordinal)
                 ? "left_" + role.Substring(6)
                 : role;
+        }
+
+        private static bool IsLegBone(HumanBodyBones bone)
+        {
+            return bone == HumanBodyBones.LeftUpperLeg || bone == HumanBodyBones.RightUpperLeg
+                || bone == HumanBodyBones.LeftLowerLeg || bone == HumanBodyBones.RightLowerLeg
+                || bone == HumanBodyBones.LeftFoot || bone == HumanBodyBones.RightFoot
+                || bone == HumanBodyBones.LeftToes || bone == HumanBodyBones.RightToes;
+        }
+
+        private static Quaternion AlignDirectionAndPole(
+            Vector3 restDirection, Vector3 trackedDirection, Vector3 restPole, Vector3 trackedPole)
+        {
+            Quaternion swing = Quaternion.FromToRotation(restDirection, trackedDirection);
+            Vector3 restPlane = Vector3.ProjectOnPlane(restPole, restDirection);
+            Vector3 trackedPlane = Vector3.ProjectOnPlane(trackedPole, trackedDirection);
+            if (restPlane.sqrMagnitude < 1e-6f || trackedPlane.sqrMagnitude < 1e-6f)
+            {
+                return swing;
+            }
+
+            Vector3 rotatedRestPole = Vector3.ProjectOnPlane(swing * restPlane, trackedDirection).normalized;
+            trackedPlane.Normalize();
+            float twist = Vector3.SignedAngle(rotatedRestPole, trackedPlane, trackedDirection);
+            return Quaternion.AngleAxis(twist, trackedDirection) * swing;
         }
 
         private static Quaternion KeepRootUpright(Quaternion rotation)
@@ -419,7 +469,9 @@ namespace VRCast.Tracking
                 }
 
                 Quaternion local = _drive[bone]
-                    ? _rotationFilters[bone].Filter(_target[bone], Time.deltaTime, MinCutoff, Beta)
+                    ? _rotationFilters[bone].Filter(_target[bone], Time.deltaTime,
+                        _landmarkFrame ? LandmarkMinCutoff : MinCutoff,
+                        _landmarkFrame ? LandmarkBeta : Beta)
                     : Quaternion.identity;
                 world[bone] = parentWorld * local;
             }

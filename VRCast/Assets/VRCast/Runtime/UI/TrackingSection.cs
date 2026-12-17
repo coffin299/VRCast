@@ -43,7 +43,6 @@ namespace VRCast.UI
         private string _fbtFpsInput = "30";
         private string _fbtUserHeightInput = "1.7";
         private string _fbtOscPortInput = "9000";
-        private bool _fbtLicenseAccepted;
 
         // 実験的 FBT のカメラ一覧を、空のとき 1 回だけ取りに行く
         private bool _fbtCamerasRequested;
@@ -1692,16 +1691,6 @@ namespace VRCast.UI
         }
 
         /// <summary>
-        /// ライセンス名を押すと原文を開く。長い1行にせず、カードの幅を押し広げない。
-        /// </summary>
-        private static void DrawFbtLicenseLinks()
-        {
-            LicenseLink("Apache-2.0", "https://www.apache.org/licenses/LICENSE-2.0");
-            LicenseLink("MediaPipe BlazePose GHUM 3D", "https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker");
-            LicenseLink("MediaPipe Hand Landmarker", "https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker");
-        }
-
-        /// <summary>
         /// Python が無い、または 3.15 だけで使えないときに、公式の入れ方を出す。
         /// </summary>
         private void DrawFbtPythonNotice()
@@ -1738,18 +1727,6 @@ namespace VRCast.UI
         }
 
         /// <summary>
-        /// ライセンス名のボタン。押されたらその原文を開く。
-        /// </summary>
-        private static void LicenseLink(string label, string url)
-        {
-            GUIStyle style = new GUIStyle(GUI.skin.button) { wordWrap = true };
-            if (GUILayout.Button(label, style, GUILayout.MinWidth(0f), GUILayout.ExpandWidth(true)))
-            {
-                Application.OpenURL(url);
-            }
-        }
-
-        /// <summary>
         /// 全身トラッキングタブ。カメラ・OSC・キャリブレーションはここだけ。
         /// </summary>
         public void DrawFullBody()
@@ -1771,12 +1748,6 @@ namespace VRCast.UI
                 "기본은 꺼짐. 웹캠 1대로 몸과 손가락을 움직입니다. 트래킹 탭의 방식과는 동시에 움직이지 않습니다.",
                 "默认关闭。一台网络摄像头驱动身体和手指。不能与追踪标签页的方式同时使用。",
                 "預設關閉。一台網路攝影機驅動身體和手指。不能與追蹤分頁的方式同時使用。"));
-            GuiControls.Hint(Loc.T(
-                "Review the licenses, then download the models onto this PC.",
-                "ライセンスを確認してから、モデルをこの PC へ取得します。",
-                "라이선스를 확인한 뒤 모델을 이 PC에 받습니다.",
-                "请先确认许可，再把模型下载到这台电脑。",
-                "請先確認授權，再把模型下載到這台電腦。"));
             bool fullBody = _settings.experimentalFbtEnabled;
             bool nextFullBody = GUILayout.Toggle(
                 fullBody,
@@ -1796,15 +1767,10 @@ namespace VRCast.UI
                     _fbt.ReleaseCamera();
                 }
             }
-            _fbtLicenseAccepted = GUILayout.Toggle(
-                _fbtLicenseAccepted,
-                Loc.T("I have reviewed the licenses", "ライセンスを確認した",
-                    "라이선스를 확인했습니다", "已确认许可", "已確認授權"));
-            DrawFbtLicenseLinks();
             DrawFbtPythonNotice();
             // 取得は押してほしい操作なので、更新ボタンと同じ茶色にする。
             // 取得中に無効化すると色が薄くなるため、色は残して連打だけ無視する
-            bool canDownload = _fbt != null && _fbtLicenseAccepted;
+            bool canDownload = _fbt != null;
             UiTheme theme = UiTheme.Current;
             GUI.enabled = canDownload;
             if (GUILayout.Button(
@@ -1841,6 +1807,7 @@ namespace VRCast.UI
                 GuiControls.Hint($"body {status.body}  L {status.left_hand}  R {status.right_hand}");
             }
 
+            DrawFbtComputeMode();
             DrawFbtCamera();
             GUILayout.BeginHorizontal();
             GUILayout.Label(Loc.T("Width", "幅", "너비", "宽度", "寬度"), GUILayout.Width(48f));
@@ -1898,6 +1865,35 @@ namespace VRCast.UI
             _settings.experimentalFbtOscPort = GuiControls.PortField(
                 "OSC", ref _fbtOscPortInput, _settings.experimentalFbtOscPort,
                 AppSettings.MinTrackingPort, AppSettings.MaxTrackingPort);
+        }
+
+        private void DrawFbtComputeMode()
+        {
+            bool useGpu = _settings.experimentalFbtUseGpu;
+            GuiControls.Hint(Loc.T("Inference device", "推論デバイス", "추론 장치", "推理设备", "推論裝置"));
+            GUILayout.BeginHorizontal();
+            bool cpuSelected = GUILayout.Toggle(
+                !useGpu,
+                Loc.T("Run on CPU", "CPU で動かす", "CPU로 실행", "使用 CPU", "使用 CPU"),
+                GUI.skin.button,
+                GUILayout.ExpandWidth(true));
+            bool gpuSelected = GUILayout.Toggle(
+                useGpu,
+                Loc.T("Run on GPU", "GPU で動かす", "GPU로 실행", "使用 GPU", "使用 GPU"),
+                GUI.skin.button,
+                GUILayout.ExpandWidth(true));
+            GUILayout.EndHorizontal();
+
+            if (cpuSelected && useGpu)
+            {
+                _settings.experimentalFbtUseGpu = false;
+                AppBootstrap.Save();
+            }
+            else if (gpuSelected && !useGpu)
+            {
+                _settings.experimentalFbtUseGpu = true;
+                AppBootstrap.Save();
+            }
         }
 
         private void DrawFbtCamera()
