@@ -66,6 +66,7 @@ namespace VRCast.Tracking
     {
         public string Role;
         public Vector3 Position;
+        public Vector2 Pixel;
         public Quaternion Rotation;
         public float Confidence;
         public bool Tracked;
@@ -78,6 +79,8 @@ namespace VRCast.Tracking
     {
         public string Model;
         public int FrameId;
+        public int InputWidth;
+        public int InputHeight;
         public long TimestampNs;
         public float InferenceMilliseconds;
         public bool SkeletonOk;

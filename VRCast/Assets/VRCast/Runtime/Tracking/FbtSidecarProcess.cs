@@ -113,8 +113,14 @@ namespace VRCast.Tracking
 
             bool hasHip = false;
             bool hasHead = false;
+            bool hasLeftFoot = false;
+            bool hasRightFoot = false;
             Vector3 hip = Vector3.zero;
             Vector3 head = Vector3.zero;
+            Vector2 hipPixel = Vector2.zero;
+            float headPixelY = 0f;
+            float leftFootPixelY = 0f;
+            float rightFootPixelY = 0f;
             foreach (FbtJoint joint in frame.Joints)
             {
                 if (!joint.Tracked)
@@ -125,12 +131,24 @@ namespace VRCast.Tracking
                 if (joint.Role == "hips")
                 {
                     hip = joint.Position;
+                    hipPixel = joint.Pixel;
                     hasHip = true;
                 }
                 else if (joint.Role == "head")
                 {
                     head = joint.Position;
                     hasHead = true;
+                    headPixelY = joint.Pixel.y;
+                }
+                else if (joint.Role == "left_foot" || joint.Role == "left_toes")
+                {
+                    leftFootPixelY = joint.Pixel.y;
+                    hasLeftFoot = true;
+                }
+                else if (joint.Role == "right_foot" || joint.Role == "right_toes")
+                {
+                    rightFootPixelY = joint.Pixel.y;
+                    hasRightFoot = true;
                 }
             }
 
@@ -140,10 +158,18 @@ namespace VRCast.Tracking
             }
 
             _settings.experimentalFbtNeutralHip = hip;
-            _settings.experimentalFbtYaw = Mathf.Atan2(hip.x, hip.z) * Mathf.Rad2Deg;
-            float body = hasHead ? Mathf.Abs(head.y - hip.y) : 0f;
-            _settings.experimentalFbtScale = body > 0.2f
-                ? _settings.experimentalFbtUserHeight / (body * 1.15f)
+            _settings.experimentalFbtNeutralHipPixel = hipPixel;
+            _settings.experimentalFbtYaw = 0f;
+            float footPixelY = hasLeftFoot && hasRightFoot
+                ? (leftFootPixelY + rightFootPixelY) * 0.5f
+                : hasLeftFoot ? leftFootPixelY : rightFootPixelY;
+            float body = hasHead && (hasLeftFoot || hasRightFoot)
+                ? Mathf.Abs(footPixelY - headPixelY)
+                : 0f;
+            _settings.experimentalFbtCalibrationBodyPixels = body;
+            float spatialBody = hasHead ? Mathf.Abs(head.y - hip.y) : 0f;
+            _settings.experimentalFbtScale = spatialBody > 0.2f
+                ? _settings.experimentalFbtUserHeight / (spatialBody * 1.15f)
                 : 1f;
             _settings.experimentalFbtCalibrated = true;
             RequestHeadAlignment();

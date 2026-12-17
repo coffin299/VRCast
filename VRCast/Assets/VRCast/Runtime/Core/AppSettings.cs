@@ -538,6 +538,8 @@ namespace VRCast.Core
         public float experimentalFbtYaw;
         public float experimentalFbtScale = 1f;
         public Vector3 experimentalFbtNeutralHip;
+        public Vector2 experimentalFbtNeutralHipPixel;
+        public float experimentalFbtCalibrationBodyPixels;
 
         // カメラの傾き補正（専用キャリブで保存するクォータニオン。identity = 未補正。頭・腕・生データに同じものを掛ける）
         public float trackingTiltCorrectionX;

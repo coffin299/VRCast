@@ -289,8 +289,8 @@ namespace VRCast.App
             var fullBody = avatar.Instance.AddComponent<FullBodyTrackingDriver>();
             fullBody.Initialize(avatar.Animator, _tracker, _settings);
 
-            // 実験的 FBT。VMC の全身のあと、最後にボーンを書く
-            avatar.Instance.AddComponent<FbtDriver>().Initialize(avatar.Animator, _fbt, _settings);
+            // MediaPipe FBT は既存の VMC/補正処理と分けて独立してボーンへ反映する
+            avatar.Instance.AddComponent<MediaPipeFbtRetargeter>().Initialize(avatar.Animator, _fbt, _settings);
 
             // 待機モーション（呼吸・体の揺れ・頭のゆらぎ）。顔のトラッキング中は頭のゆらぎを止めて本人の動きに任せ、
             // VMC の全身追従中と、実験的 FBT のあいだは全体を止める

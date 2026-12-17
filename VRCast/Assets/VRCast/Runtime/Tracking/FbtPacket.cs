@@ -157,6 +157,8 @@ namespace VRCast.Tracking
             {
                 Model = message.model ?? string.Empty,
                 FrameId = message.frame_id,
+                InputWidth = message.input_width,
+                InputHeight = message.input_height,
                 TimestampNs = timestamp,
                 InferenceMilliseconds = message.inference_time_ms,
                 SkeletonOk = message.skeleton_ok,
@@ -178,11 +180,15 @@ namespace VRCast.Tracking
                 ? FbtAxes.ToUnityRotation(new Quaternion(
                     message.rotation[0], message.rotation[1], message.rotation[2], message.rotation[3]))
                 : Quaternion.identity;
+            Vector2 pixel = message.pixel != null && message.pixel.Length >= 2
+                ? new Vector2(message.pixel[0], message.pixel[1])
+                : Vector2.zero;
             bool tracked = message.tracking_state == "tracked" && message.confidence >= 0.25f && !string.IsNullOrEmpty(message.role);
             return new FbtJoint
             {
                 Role = message.role ?? string.Empty,
                 Position = position,
+                Pixel = pixel,
                 Rotation = rotation,
                 Confidence = message.confidence,
                 Tracked = tracked,
