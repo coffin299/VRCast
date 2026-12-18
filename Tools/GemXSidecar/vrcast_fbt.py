@@ -30,6 +30,10 @@ def parse_arguments():
                         help="seek to a fixed video time before playback (test mode)")
     parser.add_argument("--video-freeze", action="store_true",
                         help="repeat one video frame for stable retargeting checks")
+    parser.add_argument("--export-jsonl", default="",
+                        help="process a video once and write every sampled pose as JSON lines")
+    parser.add_argument("--sample-fps", type=float, default=15.0,
+                        help="pose sampling rate for offline animation export")
     parser.add_argument("--pose-port", type=int, default=39741)
     parser.add_argument("--parent-pid", type=int, default=0)
     parser.add_argument("--model-dir", default="")
@@ -349,6 +353,89 @@ def run_camera(args):
     return 0
 
 
+def export_video_poses(args):
+    """動画を最後まで推論し、各フレームの骨格を JSONL に保存する。"""
+    log("INFO", "checking offline video export dependencies")
+    ensure_camera_packages()
+    import cv2
+
+    if not args.video or not Path(args.video).is_file():
+        log("ERROR", "video_missing")
+        return 2
+    root = model_dir(args.model_dir)
+    ready, reason = verify(args.model_dir)
+    if not ready:
+        log("ERROR", f"model_not_ready: {reason}")
+        return 3
+
+    capture = cv2.VideoCapture(args.video)
+    if not capture.isOpened():
+        log("ERROR", "video_open_failed")
+        return 2
+    source_fps = capture.get(cv2.CAP_PROP_FPS)
+    if not 1.0 <= source_fps <= 120.0:
+        source_fps = float(args.fps)
+    total_frames = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
+    sample_stride = max(1, int(round(source_fps / max(1.0, args.sample_fps))))
+    output_path = Path(args.export_jsonl)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    from fbt_infer import PoseEngine
+
+    engine = PoseEngine(root, delegate=args.delegate)
+    engine.progress = lambda message: log("INFO", message)
+    if not engine.load():
+        capture.release()
+        log("ERROR", engine.error or "model_load_failed")
+        return 4
+
+    frame_index = 0
+    sample_count = 0
+    valid_count = 0
+    last_progress = time.monotonic()
+    try:
+        with output_path.open("w", encoding="utf-8", newline="\n") as output:
+            while True:
+                if not parent_alive(args.parent_pid):
+                    log("ERROR", "parent_process_exited")
+                    return 6
+                ok, frame = capture.read()
+                if not ok or frame is None:
+                    break
+                if frame_index % sample_stride == 0:
+                    joints, skeleton_ok, _overlay_points = engine.infer(frame)
+                    if joints:
+                        sample_count += 1
+                        valid_count += int(skeleton_ok)
+                        payload = {
+                            "version": 1,
+                            "model": "mediapipe_blazepose",
+                            "frame_id": sample_count,
+                            "timestamp_ns": str(int(frame_index * 1_000_000_000 / source_fps)),
+                            "inference_time_ms": 0.0,
+                            "input_width": engine.input_width,
+                            "input_height": engine.input_height,
+                            "skeleton_ok": skeleton_ok,
+                            "joints": joints,
+                        }
+                        output.write(json.dumps(payload, separators=(",", ":")) + "\n")
+                    now = time.monotonic()
+                    if now - last_progress >= 0.5:
+                        percent = int(frame_index * 100 / total_frames) if total_frames > 0 else 0
+                        print(f"PROGRESS: {frame_index}/{total_frames} ({percent}%)", flush=True)
+                        last_progress = now
+                frame_index += 1
+    finally:
+        capture.release()
+
+    if sample_count == 0 or valid_count == 0:
+        log("ERROR", "no_valid_pose_frames")
+        return 5
+    print(f"PROGRESS: {frame_index}/{total_frames} (100%)", flush=True)
+    log("INFO", f"video export complete: {valid_count}/{sample_count} tracked pose samples")
+    return 0
+
+
 def current_status(args, model, device, motion, input_fps, infer_fps, infer_ms, state,
                    body="lost", left="lost", right="lost", message=""):
     """STATUS 行の中身。"""
@@ -395,6 +482,12 @@ def main():
         except Exception as error:  # noqa: BLE001 - 取得の失敗は本体を落とさず終了コードで返す
             log("ERROR", f"install_failed: {error}")
             return 4
+    if args.export_jsonl:
+        try:
+            return export_video_poses(args)
+        except Exception as error:  # noqa: BLE001 - 失敗理由を呼び出し元へ返す
+            log("ERROR", f"video_export_failed: {error}")
+            return 6
     try:
         return run_camera(args)
     except Exception as error:  # noqa: BLE001 - カメラの失敗は本体を落とさず終了コードで返す

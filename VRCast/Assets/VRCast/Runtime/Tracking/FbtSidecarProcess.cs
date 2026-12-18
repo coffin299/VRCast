@@ -47,6 +47,8 @@ namespace VRCast.Tracking
         public IReadOnlyList<string> Cameras { get; private set; } = new List<string>();
         public bool IsInstalling { get; private set; }
         public string InstallProgress { get; private set; } = string.Empty;
+        public string PythonPath => PythonExecutable();
+        public bool ModelFilesReady => ModelsReady();
 
         public void Initialize(AppSettings settings)
         {
@@ -213,6 +215,31 @@ namespace VRCast.Tracking
             IsInstalling = true;
             InstallProgress = "Starting";
             StartPython(InstallArguments(), "install");
+        }
+
+        /// <summary>
+        /// 動画を一度だけ推論するプロセスを起動する。.anim 生成タブから使う。
+        /// </summary>
+        public NativeProcess StartVideoPoseExport(string videoPath, string jsonlPath, int sampleFps,
+            bool useGpu, Action<string> onLine)
+        {
+            string python = PythonExecutable();
+            string script = ScriptPath();
+            if (python == null || !File.Exists(script))
+            {
+                throw new FileNotFoundException(python == null ? "python_missing" : "script_missing",
+                    python == null ? null : script);
+            }
+
+            bool launcher = Path.GetFileName(python).Equals("py.exe", StringComparison.OrdinalIgnoreCase);
+            string arguments = (launcher ? "-3 " : string.Empty)
+                + "\"" + script + "\" --video \"" + videoPath.Replace("\"", string.Empty)
+                + "\" --export-jsonl \"" + jsonlPath.Replace("\"", string.Empty)
+                + "\" --sample-fps " + Mathf.Clamp(sampleFps, 1, 60)
+                + " --delegate " + (useGpu ? "gpu" : "cpu")
+                + " --parent-pid " + _parentPid
+                + " --model-dir \"" + ModelDirectory() + "\"";
+            return NativeProcess.Start(python, arguments, Path.GetDirectoryName(script), Encoding.UTF8, onLine);
         }
 
         private void Update()

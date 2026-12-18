@@ -62,6 +62,7 @@ namespace VRCast.UI
             Body,
             Tracking,
             FullBody,
+            AnimationGeneration,
             Display,
             Graphics,
             Output,
@@ -97,6 +98,7 @@ namespace VRCast.UI
         private PerfectSyncSection _perfectSyncSection;
         private PerfectSyncEditor _perfectSyncEditor;
         private TrackingSection _trackingSection;
+        private AnimationGenerationSection _animationGenerationSection;
         private DisplaySection _displaySection;
         private GraphicsSection _graphicsSection;
         private OutputSection _outputSection;
@@ -173,6 +175,7 @@ namespace VRCast.UI
             _perfectSyncEditor = new PerfectSyncEditor(session, orbit, settings);
             _perfectSyncSection = new PerfectSyncSection(session, _perfectSyncEditor);
             _trackingSection = new TrackingSection(session, tracker, trackerProcess, skeleton, settings, fbt);
+            _animationGenerationSection = new AnimationGenerationSection(session, settings, fbt);
             _quickSettingsSection = new QuickSettingsSection(
                 session, _avatarSection, _faceSection, _trackingSection, trackerProcess, rendering, virtualCamera,
                 spout, settings, OpenLink);
@@ -633,6 +636,7 @@ namespace VRCast.UI
             // 生成したテクスチャ・フォントを破棄し、Discord の情報の取得を止める
             _theme?.Destroy();
             _theme = null;
+            _animationGenerationSection?.Dispose();
             _mascot?.Dispose();
             _discordSection.Dispose();
         }
@@ -912,6 +916,9 @@ namespace VRCast.UI
                 case Tab.FullBody:
                     _trackingSection.DrawFullBody();
                     break;
+                case Tab.AnimationGeneration:
+                    _animationGenerationSection.Draw();
+                    break;
                 case Tab.Display:
                     _displaySection.Draw();
                     break;
@@ -966,6 +973,8 @@ namespace VRCast.UI
                     return Loc.T("Tracking", "トラッキング", "트래킹", "追踪", "追蹤");
                 case Tab.FullBody:
                     return Loc.T("Full-body tracking", "全身トラッキング", "전신 트래킹", "全身追踪", "全身追蹤");
+                case Tab.AnimationGeneration:
+                    return Loc.T(".anim generation", ".anim生成", ".anim 생성", ".anim生成", ".anim生成");
                 case Tab.Display:
                     return Loc.T("Display", "表示", "표시", "显示", "顯示");
                 case Tab.Graphics:
