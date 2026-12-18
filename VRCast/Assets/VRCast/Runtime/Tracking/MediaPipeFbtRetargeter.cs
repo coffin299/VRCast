@@ -16,7 +16,6 @@ namespace VRCast.Tracking
         private const float FilterCutoff = 2.5f;
         private const float FilterBeta = 0.025f;
         private const float FadeSeconds = 0.2f;
-        private const float PixelFilterCutoff = 2.0f;
 
         private static readonly Segment[] Segments =
         {
@@ -39,7 +38,6 @@ namespace VRCast.Tracking
         };
 
         private readonly FbtRotationSmoother[] _filters = new FbtRotationSmoother[HumanoidPoseFrame.BoneCount];
-        private readonly FbtVectorSmoother _hipFilter = new FbtVectorSmoother();
         private FbtSidecarProcess _source;
         private AppSettings _settings;
         private Transform _root;
@@ -242,25 +240,19 @@ namespace VRCast.Tracking
             }
 
             _hasHipOffset = false;
-            if (_settings.experimentalFbtCalibrated && _settings.experimentalFbtCalibrationBodyPixels > 8f
-                && frame.InputHeight > 0 && pixels.TryGetValue("hips", out Vector2 hipPixel)
-                && pixels.TryGetValue("head", out Vector2 headPixel))
+            if (bodyPixelHeight > 8f && frame.InputWidth > 0 && frame.InputHeight > 0
+                && pixels.TryGetValue("hips", out Vector2 hipPixel))
             {
-                bool hasLeftFoot = pixels.TryGetValue("left_foot", out Vector2 leftFoot);
-                bool hasRightFoot = pixels.TryGetValue("right_foot", out Vector2 rightFoot);
-                if (hasLeftFoot || hasRightFoot)
-                {
-                    float footY = hasLeftFoot && hasRightFoot ? (leftFoot.y + rightFoot.y) * 0.5f
-                        : hasLeftFoot ? leftFoot.y : rightFoot.y;
-                    float currentBodyPixels = Mathf.Abs(footY - headPixel.y);
-                    float metresPerPixel = _settings.experimentalFbtUserHeight
-                        / _settings.experimentalFbtCalibrationBodyPixels;
-                    Vector2 pixelDelta = hipPixel - _settings.experimentalFbtNeutralHipPixel;
-                    _targetHipOffset = new Vector3(-pixelDelta.x, -pixelDelta.y, 0f) * metresPerPixel;
-                    _targetHipOffset = Vector3.ClampMagnitude(_targetHipOffset, _settings.experimentalFbtUserHeight * 0.5f);
-                    _targetHipOffset.z = 0f;
-                    _hasHipOffset = currentBodyPixels > 8f;
-                }
+                // Pose-world coordinates are centered on the hips, so they cannot
+                // carry root translation. Use the raw camera-space hip landmark
+                // against the frame center and scale it from this frame's body.
+                // This works without a neutral-pose calibration and preserves the
+                // actual pelvis movement instead of pinning it at the origin.
+                float metresPerPixel = _settings.experimentalFbtUserHeight / bodyPixelHeight;
+                Vector2 frameCenter = new Vector2(frame.InputWidth * 0.5f, frame.InputHeight * 0.5f);
+                Vector2 pixelOffset = hipPixel - frameCenter;
+                _targetHipOffset = new Vector3(-pixelOffset.x, -pixelOffset.y, 0f) * metresPerPixel;
+                _hasHipOffset = true;
             }
         }
 
@@ -289,11 +281,10 @@ namespace VRCast.Tracking
             _baseHipsPosition = hips.localPosition;
             if (_hasHipOffset)
             {
-                Vector3 hipOffset = _hipFilter.Filter(_targetHipOffset, Time.deltaTime, PixelFilterCutoff, 0.05f);
-                Vector3 worldOffset = _root.TransformVector(hipOffset);
+                Vector3 worldOffset = _root.TransformVector(_targetHipOffset);
                 hips.localPosition += hips.parent != null
                     ? hips.parent.InverseTransformVector(worldOffset) * _weight
-                    : hipOffset * _weight;
+                    : _targetHipOffset * _weight;
                 _writtenHipsPosition = hips.localPosition;
             }
             else

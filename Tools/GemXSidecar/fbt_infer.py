@@ -33,6 +33,8 @@ class PoseEngine:
         self._first_hand = True
         self.initializing = True
         self.error = None
+        self.input_width = 0
+        self.input_height = 0
 
     @property
     def status_device(self):
@@ -264,6 +266,10 @@ class PoseEngine:
         rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
         rgb = np.ascontiguousarray(rgb)
         height, width = rgb.shape[:2]
+        # Landmark pixel coordinates are measured after this resize. Publish the
+        # same dimensions so Unity maps them back to metres consistently.
+        self.input_width = width
+        self.input_height = height
         self._pose_timestamp = max(self._pose_timestamp + 1, int(time.monotonic() * 1000))
         measure_pose = self._first_pose
         if measure_pose:

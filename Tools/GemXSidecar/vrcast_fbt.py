@@ -307,8 +307,8 @@ def run_camera(args):
                         "frame_id": frame_id,
                         "timestamp_ns": str(stamp_ns),
                         "inference_time_ms": infer_ms,
-                        "input_width": int(frame.shape[1]),
-                        "input_height": int(frame.shape[0]),
+                        "input_width": engine.input_width,
+                        "input_height": engine.input_height,
                         "skeleton_ok": skeleton_ok,
                         "joints": joints,
                     }).encode("utf-8")
