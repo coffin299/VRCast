@@ -245,14 +245,22 @@ namespace VRCast.Tracking
             {
                 // Pose-world coordinates are centered on the hips, so they cannot
                 // carry root translation. Use the raw camera-space hip landmark
-                // against the frame center and scale it from this frame's body.
-                // This works without a neutral-pose calibration and preserves the
-                // actual pelvis movement instead of pinning it at the origin.
+                // and scale it from this frame's body without a neutral calibration.
                 float metresPerPixel = _settings.experimentalFbtUserHeight / bodyPixelHeight;
                 Vector2 frameCenter = new Vector2(frame.InputWidth * 0.5f, frame.InputHeight * 0.5f);
-                Vector2 pixelOffset = hipPixel - frameCenter;
-                _targetHipOffset = new Vector3(-pixelOffset.x, -pixelOffset.y, 0f) * metresPerPixel;
-                _hasHipOffset = true;
+                float avatarHipHeight = _root.InverseTransformPoint(
+                    _bones[(int)HumanBodyBones.Hips].position).y;
+                bool hasFeet = hasBodyLeftFoot || hasBodyRightFoot;
+                if (hasFeet)
+                {
+                    float footY = hasBodyLeftFoot && hasBodyRightFoot
+                        ? (bodyLeftFoot.y + bodyRightFoot.y) * 0.5f
+                        : hasBodyLeftFoot ? bodyLeftFoot.y : bodyRightFoot.y;
+                    float rawHipHeight = Mathf.Abs(footY - hipPixel.y) * metresPerPixel;
+                    float horizontalOffset = -(hipPixel.x - frameCenter.x) * metresPerPixel;
+                    _targetHipOffset = new Vector3(horizontalOffset, rawHipHeight - avatarHipHeight, 0f);
+                    _hasHipOffset = true;
+                }
             }
         }
 
