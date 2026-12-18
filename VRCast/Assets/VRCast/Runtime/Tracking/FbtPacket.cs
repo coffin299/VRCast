@@ -123,6 +123,12 @@ namespace VRCast.Tracking
             return true;
         }
 
+        /// <summary>役割名と画素座標を持つ全身ランドマーク方式か。</summary>
+        public static bool IsLandmarkModel(string model)
+        {
+            return model == "mediapipe_blazepose" || model == "rtmw3d";
+        }
+
         /// <summary>
         /// 姿勢の JSON を Unity 座標のフレームにする。関節が無くても、版が合えば true。
         /// </summary>
@@ -141,7 +147,7 @@ namespace VRCast.Tracking
             }
 
             var joints = new FbtJoint[message.joints != null ? message.joints.Length : 0];
-            bool mediaPipe = message.model == "mediapipe_blazepose";
+            bool mediaPipe = IsLandmarkModel(message.model);
             for (int index = 0; index < joints.Length; index++)
             {
                 joints[index] = Convert(message.joints[index], mediaPipe);

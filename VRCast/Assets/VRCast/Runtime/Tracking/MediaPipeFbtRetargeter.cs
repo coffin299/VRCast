@@ -6,12 +6,9 @@ using VRCast.Core;
 namespace VRCast.Tracking
 {
     /// <summary>
-    /// MediaPipe landmark to Humanoid retargeting, kept separate from the legacy VMC/quaternion path.
-    /// Every segment is solved from its own direction in avatar-root space. MediaPipe shoulder yaw
-    /// is applied to the torso chain so turns propagate through the chest and head.
-    /// Root translation is foot-anchored (pose_world is hip-centered and has no room motion): the
-    /// support foot stays planted and the hips follow relative to it, advancing the plant on steps.
-    /// Between inference frames, rotations and hips are interpolated by arrival time.
+    /// 全身ランドマーク（RTMW3D-X / MediaPipe）を Humanoid へ当てる。旧 VMC の回転パケットとは分けている。
+    /// 各セグメントはアバタールート基準の向きから解き、肩のヨーは胴体へ伝える。
+    /// 平行移動は支持足接地。推論のあいだは到着時刻で回転と腰を補間する。
     /// </summary>
     [DefaultExecutionOrder(-87)]
     public sealed class MediaPipeFbtRetargeter : MonoBehaviour
@@ -173,7 +170,7 @@ namespace VRCast.Tracking
             bool allowed = !Suspended && _settings.experimentalFbtEnabled;
             FbtFrame frame = null;
             bool received = allowed && _source != null && _source.TryGetFrame(out frame)
-                && frame.SkeletonOk && frame.Model == "mediapipe_blazepose";
+                && frame.SkeletonOk && FbtPacket.IsLandmarkModel(frame.Model);
             IsTracking = received;
             if (!allowed)
             {

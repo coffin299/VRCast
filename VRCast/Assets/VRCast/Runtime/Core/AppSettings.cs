@@ -519,9 +519,11 @@ namespace VRCast.Core
         public string trackerCamera = string.Empty;
         public int trackerCameraIndex = -1;
 
-        // 実験的な全身トラッキング（1 台の Web カメラと GEM-X。既定 OFF。重みはこの PC へ初回だけ取得する）
+        // 全身トラッキング（1 台の Web カメラ。既定 OFF。重みはこの PC へ初回だけ取得する）
         public bool experimentalFbtEnabled;
         public bool experimentalFbtUseGpu = true;
+        // true のとき実験用 MediaPipe。既定は本命の RTMW3D-X
+        public bool experimentalFbtMediaPipe;
         public int experimentalFbtWidth = 1920;
         public int experimentalFbtHeight = 1080;
         public int experimentalFbtFps = 30;

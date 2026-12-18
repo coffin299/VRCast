@@ -8,6 +8,8 @@ import numpy as np
 class PoseEngine:
     """Heavy Pose と MediaPipe Hands を実行し、VRCast 用の関節点へ変換する。"""
 
+    MODEL_NAME = "mediapipe_blazepose"
+
     FINGERS = {
         "thumb": (1, 2, 3, 4),
         "index": (5, 6, 7, 8),

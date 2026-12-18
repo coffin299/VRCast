@@ -1,6 +1,6 @@
-"""MediaPipe BlazePose GHUM Heavy を使う全身トラッキング Sidecar。
+"""全身トラッキング Sidecar。既定は RTMW3D-X、実験用に MediaPipe も選べる。
 
-カメラを 1 台開き、（モデルがあるとき）MediaPipe の姿勢を 127.0.0.1 へ送る。
+カメラを 1 台開き、姿勢を 127.0.0.1 へ送る。
 VRCast 本体が落ちてもこのプロセスは独立で、親が終了したら自分も終了する。
 """
 
@@ -16,6 +16,17 @@ from pathlib import Path
 from fbt_install import ensure_camera_packages, install, log, model_dir, relaunch_if_needed, verify
 
 
+def create_engine(root, args):
+    """起動引数の方式で推論エンジンを作る。"""
+    if args.backend == "mediapipe":
+        from fbt_infer import PoseEngine
+        engine = PoseEngine(root, delegate=args.delegate)
+        engine.MODEL_NAME = "mediapipe_blazepose"
+        return engine
+    from fbt_rtmw import RtmwEngine
+    return RtmwEngine(root, delegate=args.delegate)
+
+
 def parse_arguments():
     """起動引数。一覧、取得、カメラのどれか 1 つ。"""
     parser = argparse.ArgumentParser(description="VRCast experimental full-body sidecar")
@@ -25,6 +36,7 @@ def parse_arguments():
     parser.add_argument("--height", type=int, default=1080)
     parser.add_argument("--fps", type=int, default=30)
     parser.add_argument("--delegate", choices=("cpu", "gpu"), default="gpu")
+    parser.add_argument("--backend", choices=("rtmw", "mediapipe"), default="rtmw")
     parser.add_argument("--video", default="", help="loop a video file instead of opening a camera")
     parser.add_argument("--video-start-seconds", type=float, default=0.0,
                         help="seek to a fixed video time before playback (test mode)")
@@ -213,9 +225,7 @@ def run_camera(args):
     motion = "none"
     if ready:
         try:
-            from fbt_infer import PoseEngine
-
-            engine = PoseEngine(root, delegate=args.delegate)
+            engine = create_engine(root, args)
             phase = {"message": "Starting inference models", "started": time.monotonic()}
             phase_lock = threading.Lock()
             progress_stop = threading.Event()
@@ -307,7 +317,7 @@ def run_camera(args):
                     frame_id += 1
                     payload = json.dumps({
                         "version": 1,
-                        "model": "mediapipe_blazepose",
+                        "model": getattr(engine, "MODEL_NAME", "rtmw3d"),
                         "frame_id": frame_id,
                         "timestamp_ns": str(stamp_ns),
                         "inference_time_ms": infer_ms,
@@ -380,9 +390,7 @@ def export_video_poses(args):
     output_path = Path(args.export_jsonl)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    from fbt_infer import PoseEngine
-
-    engine = PoseEngine(root, delegate=args.delegate)
+    engine = create_engine(root, args)
     engine.progress = lambda message: log("INFO", message)
     if not engine.load():
         capture.release()
@@ -409,7 +417,7 @@ def export_video_poses(args):
                         valid_count += int(skeleton_ok)
                         payload = {
                             "version": 1,
-                            "model": "mediapipe_blazepose",
+                            "model": getattr(engine, "MODEL_NAME", "rtmw3d"),
                             "frame_id": sample_count,
                             "timestamp_ns": str(int(frame_index * 1_000_000_000 / source_fps)),
                             "inference_time_ms": 0.0,

@@ -78,7 +78,7 @@ def main():
                 if data:
                     try:
                         frame = json.loads(data.decode("utf-8"))
-                        if frame.get("model") != "mediapipe_blazepose":
+                        if frame.get("model") not in ("mediapipe_blazepose", "rtmw3d"):
                             malformed += 1
                         else:
                             packets += 1

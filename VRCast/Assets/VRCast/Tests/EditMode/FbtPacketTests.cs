@@ -46,6 +46,20 @@ namespace VRCast.Tests
         }
 
         [Test]
+        public void Frame_LandmarkModelsKeepDepthSign()
+        {
+            // RTMW も MediaPipe と同じく Y だけ反転し、奥行きの符号は残す
+            const string json = "{\"version\":1,\"model\":\"rtmw3d\",\"frame_id\":1,\"skeleton_ok\":true,"
+                + "\"joints\":[{\"role\":\"hips\",\"position\":[1,2,3],\"rotation\":[0,0,0,1],"
+                + "\"confidence\":1,\"tracking_state\":\"tracked\"}]}";
+            Assert.That(FbtPacket.TryParseFrame(json, out FbtFrame frame), Is.True);
+            Assert.That(FbtPacket.IsLandmarkModel(frame.Model), Is.True);
+            Assert.That(frame.Joints[0].Position.x, Is.EqualTo(1f).Within(1e-5f));
+            Assert.That(frame.Joints[0].Position.y, Is.EqualTo(-2f).Within(1e-5f));
+            Assert.That(frame.Joints[0].Position.z, Is.EqualTo(3f).Within(1e-5f));
+        }
+
+        [Test]
         public void Frame_RejectsWrongVersion()
         {
             Assert.That(FbtPacket.TryParseFrame("{\"version\":2,\"frame_id\":1}", out _), Is.False);

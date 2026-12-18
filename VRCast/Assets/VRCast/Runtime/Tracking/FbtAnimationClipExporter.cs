@@ -7,7 +7,7 @@ using UnityEngine;
 
 namespace VRCast.Tracking
 {
-    /// <summary>Writes sampled MediaPipe poses as a Unity-importable text AnimationClip.</summary>
+    /// <summary>Writes sampled full-body landmark poses as a Unity-importable text AnimationClip.</summary>
     public static class FbtAnimationClipExporter
     {
         private readonly struct Segment
@@ -86,7 +86,7 @@ namespace VRCast.Tracking
             for (int i = 0; i < frames.Count; i++)
             {
                 FbtFrame frame = frames[i];
-                if (frame == null || !frame.SkeletonOk || frame.Model != "mediapipe_blazepose")
+                if (frame == null || !frame.SkeletonOk || !FbtPacket.IsLandmarkModel(frame.Model))
                     continue;
                 float timestamp = Math.Max(0, frame.TimestampNs) / 1_000_000_000f;
                 if (firstTimestamp < 0f) firstTimestamp = timestamp;

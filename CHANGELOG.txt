@@ -7,6 +7,8 @@ Newest first. Each version is written in Japanese, then English.
 ■ 未リリース / Unreleased
 
 [日本語]
+- 全身トラッキングの本命を RTMW3D-X にした（モデルはアプリに含めず別途取得。CPU でも動かせる。MediaPipe は実験用に残した）
+- RTMW3D-X と学習データのライセンスを、全身トラッキング画面で確認できるようにした
 - 実験的な全身トラッキングで、支持足を原点にして歩けるようにした（腰中心のままでは横移動できなかった）
 - 実験的な全身トラッキングで、推論フレームのあいだを補間して動きがなめらかになるようにした
 - .anim生成タブで、作った.animを読み込み中のアバターで再生して確認できるプレビューを追加
@@ -35,6 +37,8 @@ Newest first. Each version is written in Japanese, then English.
 - 実験的な全身トラッキングのライセンス名から、原文を開けるようにした
 
 [English]
+- Full-body tracking now uses RTMW3D-X as the main model (models download separately; CPU mode is available; MediaPipe remains as an experimental option)
+- Added license links for RTMW3D-X and its training data on the full-body tracking screen
 - Experimental full-body tracking now plants the support foot as the origin so you can walk around (hip-centered pose alone could not move sideways)
 - Experimental full-body tracking now interpolates between inference frames for smoother motion
 - Added a preview in the .anim generation tab that plays a generated .anim on the loaded avatar

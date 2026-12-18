@@ -1608,10 +1608,19 @@ namespace VRCast.UI
                     + message.Substring("First frame:".Length);
             }
 
+            if (message.StartsWith("RTMW3D-X: initializing on ", StringComparison.Ordinal))
+            {
+                return Loc.T("Loading RTMW3D-X", "RTMW3D-X を読み込んでいます",
+                    "RTMW3D-X 불러오는 중", "正在加载 RTMW3D-X", "正在載入 RTMW3D-X")
+                    + message.Substring("RTMW3D-X: initializing on ".Length);
+            }
+
             switch (message)
             {
                 case "Python: importing MediaPipe Tasks":
                     return Loc.T("Importing MediaPipe", "MediaPipe を読み込んでいます", "MediaPipe 불러오는 중", "正在加载 MediaPipe", "正在載入 MediaPipe");
+                case "Python: importing ONNX Runtime":
+                    return Loc.T("Importing ONNX Runtime", "ONNX Runtime を読み込んでいます", "ONNX Runtime 불러오는 중", "正在加载 ONNX Runtime", "正在載入 ONNX Runtime");
                 default:
                     return message;
             }
@@ -1738,21 +1747,21 @@ namespace VRCast.UI
         }
 
         /// <summary>
-        /// 実験的な全身トラッキングの中身。トラッキングタブの方式とは同時にカメラを使わない。
+        /// 全身トラッキングの中身。トラッキングタブの方式とは同時にカメラを使わない。
         /// </summary>
         private void DrawExperimentalFbt()
         {
             GuiControls.Hint(Loc.T(
-                "Off by default. One webcam moves the body and fingers. This cannot run together with a method on the Tracking tab.",
-                "既定は OFF。Web カメラ 1 台で体と指を動かします。トラッキングタブの方式とは同時に動きません。",
-                "기본은 꺼짐. 웹캠 1대로 몸과 손가락을 움직입니다. 트래킹 탭의 방식과는 동시에 움직이지 않습니다.",
-                "默认关闭。一台网络摄像头驱动身体和手指。不能与追踪标签页的方式同时使用。",
-                "預設關閉。一台網路攝影機驅動身體和手指。不能與追蹤分頁的方式同時使用。"));
+                "Off by default. One webcam moves the body and fingers. RTMW3D-X is the main model; MediaPipe stays available as an experimental option. Models are downloaded separately. This cannot run together with a method on the Tracking tab.",
+                "既定は OFF。Web カメラ 1 台で体と指を動かします。本命は RTMW3D-X で、MediaPipe は実験用に残せます。モデルはアプリに含めず、この PC へ別途取得します。トラッキングタブの方式とは同時に動きません。",
+                "기본은 꺼짐. 웹캠 1대로 몸과 손가락을 움직입니다. 기본 모델은 RTMW3D-X이고 MediaPipe는 실험용입니다. 모델은 앱에 넣지 않고 따로 받습니다. 트래킹 탭의 방식과는 동시에 움직이지 않습니다.",
+                "默认关闭。一台网络摄像头驱动身体和手指。主模型是 RTMW3D-X，MediaPipe 作为实验选项保留。模型不随应用附带，需另行下载。不能与追踪标签页的方式同时使用。",
+                "預設關閉。一台網路攝影機驅動身體和手指。主模型是 RTMW3D-X，MediaPipe 作為實驗選項保留。模型不隨應用附帶，需另行下載。不能與追蹤分頁的方式同時使用。"));
             bool fullBody = _settings.experimentalFbtEnabled;
             bool nextFullBody = GUILayout.Toggle(
                 fullBody,
-                Loc.T("Enable experimental full-body tracking", "実験的な全身トラッキングを有効にする",
-                    "실험적 전신 트래킹 사용", "启用实验性全身追踪", "啟用實驗性全身追蹤"));
+                Loc.T("Enable full-body tracking", "全身トラッキングを有効にする",
+                    "전신 트래킹 사용", "启用全身追踪", "啟用全身追蹤"));
             if (nextFullBody != fullBody)
             {
                 _settings.experimentalFbtEnabled = nextFullBody;
@@ -1768,6 +1777,8 @@ namespace VRCast.UI
                 }
             }
             DrawFbtPythonNotice();
+            DrawFbtLicenses();
+            DrawFbtBackend();
             // 取得は押してほしい操作なので、更新ボタンと同じ茶色にする。
             // 取得中に無効化すると色が薄くなるため、色は残して連打だけ無視する
             bool canDownload = _fbt != null;
@@ -1867,10 +1878,67 @@ namespace VRCast.UI
                 AppSettings.MinTrackingPort, AppSettings.MaxTrackingPort);
         }
 
+        private void DrawFbtBackend()
+        {
+            bool mediaPipe = _settings.experimentalFbtMediaPipe;
+            GuiControls.Hint(Loc.T("Pose model", "姿勢モデル", "자세 모델", "姿势模型", "姿勢模型"));
+            GUILayout.BeginHorizontal();
+            bool rtmwSelected = GUILayout.Toggle(
+                !mediaPipe,
+                Loc.T("RTMW3D-X", "RTMW3D-X", "RTMW3D-X", "RTMW3D-X", "RTMW3D-X"),
+                GUI.skin.button,
+                GUILayout.ExpandWidth(true));
+            bool mediaPipeSelected = GUILayout.Toggle(
+                mediaPipe,
+                Loc.T("MediaPipe (experimental)", "MediaPipe（実験）", "MediaPipe (실험)", "MediaPipe（实验）", "MediaPipe（實驗）"),
+                GUI.skin.button,
+                GUILayout.ExpandWidth(true));
+            GUILayout.EndHorizontal();
+            if (rtmwSelected && mediaPipe)
+            {
+                _settings.experimentalFbtMediaPipe = false;
+                AppBootstrap.Save();
+            }
+            else if (mediaPipeSelected && !mediaPipe)
+            {
+                _settings.experimentalFbtMediaPipe = true;
+                AppBootstrap.Save();
+            }
+        }
+
+        private void DrawFbtLicenses()
+        {
+            GuiControls.Hint(Loc.T(
+                "RTMW3D-X is Apache-2.0 from OpenMMLab. Training data such as COCO-WholeBody can have separate terms, including non-commercial notices. Open a name to read the source.",
+                "RTMW3D-X のコードと公開重みは OpenMMLab の Apache-2.0 です。学習データ（COCO-WholeBody など）には別の条件があり、非商用と書かれているものがあります。名前を押すと原文が開きます。",
+                "RTMW3D-X 코드와 공개 가중치는 OpenMMLab의 Apache-2.0입니다. 학습 데이터(COCO-WholeBody 등)에는 별도 조건이 있고 비상업으로 적힌 것도 있습니다. 이름을 누르면 원문이 열립니다.",
+                "RTMW3D-X 的代码和公开权重来自 OpenMMLab 的 Apache-2.0。训练数据（如 COCO-WholeBody）可能另有条款，并写明非商业使用。点击名称可打开原文。",
+                "RTMW3D-X 的程式與公開權重來自 OpenMMLab 的 Apache-2.0。訓練資料（如 COCO-WholeBody）可能另有條款，並寫明非商業使用。點名稱可開啟原文。"));
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("RTMW3D / MMPose", GuiControls.Shrinkable))
+                Application.OpenURL("https://github.com/open-mmlab/mmpose/blob/main/LICENSE");
+            if (GUILayout.Button("COCO-WholeBody", GuiControls.Shrinkable))
+                Application.OpenURL("https://github.com/jin-s13/COCO-WholeBody");
+            if (GUILayout.Button("ONNX Runtime", GuiControls.Shrinkable))
+                Application.OpenURL("https://github.com/microsoft/onnxruntime/blob/main/LICENSE");
+            if (GUILayout.Button("MediaPipe", GuiControls.Shrinkable))
+                Application.OpenURL("https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE");
+            GUILayout.EndHorizontal();
+        }
+
         private void DrawFbtComputeMode()
         {
             bool useGpu = _settings.experimentalFbtUseGpu;
             GuiControls.Hint(Loc.T("Inference device", "推論デバイス", "추론 장치", "推理设备", "推論裝置"));
+            if (!_settings.experimentalFbtMediaPipe)
+            {
+                GuiControls.Hint(Loc.T(
+                    "RTMW3D-X can run on CPU, but it is slower. Use GPU when you can.",
+                    "RTMW3D-X は CPU でも動きますが遅くなります。使えるときは GPU を選んでください。",
+                    "RTMW3D-X는 CPU에서도 동작하지만 더 느립니다. 가능하면 GPU를 선택하세요.",
+                    "RTMW3D-X 可以在 CPU 上运行，但会更慢。能用 GPU 时请选择 GPU。",
+                    "RTMW3D-X 可以在 CPU 上執行，但會更慢。能用 GPU 時請選擇 GPU。"));
+            }
             GUILayout.BeginHorizontal();
             bool cpuSelected = GUILayout.Toggle(
                 !useGpu,

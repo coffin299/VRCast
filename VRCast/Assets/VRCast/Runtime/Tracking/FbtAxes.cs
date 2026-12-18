@@ -21,7 +21,7 @@ namespace VRCast.Tracking
         }
 
         /// <summary>
-        /// MediaPipe world coordinates use a different vertical/depth basis from the legacy camera packet.
+        /// MediaPipe / RTMW のランドマーク座標。画像 Y 下向きを Unity の上向きへ、奥行きはそのまま。
         /// </summary>
         public static Vector3 ToUnityMediaPipePosition(Vector3 world)
         {

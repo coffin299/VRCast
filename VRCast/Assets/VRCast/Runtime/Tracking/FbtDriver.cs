@@ -244,7 +244,7 @@ namespace VRCast.Tracking
 
         private void UpdateTargets(FbtFrame frame)
         {
-            _landmarkFrame = frame.Model == "mediapipe_blazepose";
+            _landmarkFrame = FbtPacket.IsLandmarkModel(frame.Model);
             if (_landmarkFrame)
             {
                 UpdateLandmarkTargets(frame);

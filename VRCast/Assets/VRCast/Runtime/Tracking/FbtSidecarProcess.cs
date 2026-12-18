@@ -81,6 +81,12 @@ namespace VRCast.Tracking
                 "models/pose_landmarker_heavy.task",
                 "models/hand_landmarker.task",
             };
+            bool rtmw = File.Exists(Path.Combine(root, "models", "rtmw3d-x.onnx"))
+                || File.Exists(Path.Combine(root, "models", "rtmw3d-x-fp16w.onnx"));
+            if (!rtmw)
+            {
+                return false;
+            }
             foreach (string relative in required)
             {
                 string path = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
@@ -237,6 +243,7 @@ namespace VRCast.Tracking
                 + "\" --export-jsonl \"" + jsonlPath.Replace("\"", string.Empty)
                 + "\" --sample-fps " + Mathf.Clamp(sampleFps, 1, 60)
                 + " --delegate " + (useGpu ? "gpu" : "cpu")
+                + " --backend " + BackendArgument()
                 + " --parent-pid " + _parentPid
                 + " --model-dir \"" + ModelDirectory() + "\"";
             return NativeProcess.Start(python, arguments, Path.GetDirectoryName(script), Encoding.UTF8, onLine);
@@ -624,6 +631,7 @@ namespace VRCast.Tracking
             return _settings.experimentalFbtCameraIndex + ":" + _settings.experimentalFbtWidth + "x"
                 + _settings.experimentalFbtHeight + "@" + _settings.experimentalFbtFps
                 + "|" + (_settings.experimentalFbtUseGpu ? "gpu" : "cpu")
+                + "|" + BackendArgument()
                 + "|" + TestVideoPath()
                 + "|" + TestVideoStartSeconds()
                 + "|" + TestVideoFreezeEnabled();
@@ -640,6 +648,7 @@ namespace VRCast.Tracking
                 + " --height " + _settings.experimentalFbtHeight
                 + " --fps " + _settings.experimentalFbtFps
                 + " --delegate " + (_settings.experimentalFbtUseGpu ? "gpu" : "cpu")
+                + " --backend " + BackendArgument()
                 + TestVideoArguments()
                 + " --pose-port " + PosePort
                 + " --parent-pid " + _parentPid
@@ -678,6 +687,11 @@ namespace VRCast.Tracking
         {
             string value = Environment.GetEnvironmentVariable("VRCAST_FBT_TEST_VIDEO_FREEZE");
             return value == "1" || string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private string BackendArgument()
+        {
+            return _settings != null && _settings.experimentalFbtMediaPipe ? "mediapipe" : "rtmw";
         }
 
         private string InstallArguments()

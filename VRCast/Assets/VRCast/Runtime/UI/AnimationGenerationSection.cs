@@ -12,7 +12,7 @@ using VRCast.Tracking;
 
 namespace VRCast.UI
 {
-    /// <summary>Creates a Humanoid animation clip by sampling a video with the MediaPipe pose model, and previews it on the loaded avatar.</summary>
+    /// <summary>Creates a Humanoid animation clip by sampling a video with the selected full-body pose model, and previews it on the loaded avatar.</summary>
     public sealed class AnimationGenerationSection : IDisposable
     {
         private readonly AvatarSession _session;
@@ -49,11 +49,11 @@ namespace VRCast.UI
             GuiControls.BeginCard(Loc.T("Generate an animation from video", ".anim生成", "동영상에서 애니메이션 생성",
                 "从视频生成动画", "從影片產生動畫"));
             GuiControls.Hint(Loc.T(
-                "Sample a video with MediaPipe and export the detected body pose as a Humanoid .anim clip.",
-                "動画をMediaPipeで解析し、検出した全身ポーズをHumanoid用.animとして出力します。",
-                "MediaPipe로 영상을 분석해 전신 포즈를 Humanoid .anim으로 내보냅니다.",
-                "使用 MediaPipe 分析视频，并将检测到的全身姿势导出为 Humanoid .anim。",
-                "使用 MediaPipe 分析影片，並將偵測到的全身姿勢匯出為 Humanoid .anim。"));
+                "Sample a video with the selected full-body model and export the detected pose as a Humanoid .anim clip.",
+                "選んでいる全身モデルで動画を解析し、検出した全身ポーズをHumanoid用.animとして出力します。",
+                "선택한 전신 모델로 영상을 분석해 전신 포즈를 Humanoid .anim으로 내보냅니다.",
+                "使用所选全身模型分析视频，并将检测到的全身姿势导出为 Humanoid .anim。",
+                "使用所選全身模型分析影片，並將偵測到的全身姿勢匯出為 Humanoid .anim。"));
 
             LoadedAvatar avatar = _session != null ? _session.Current : null;
             bool ready = avatar != null && avatar.IsHumanoid;
@@ -90,9 +90,9 @@ namespace VRCast.UI
                 StartExport();
             GUI.enabled = true;
             if (_sidecar != null && !_sidecar.ModelFilesReady)
-                GuiControls.Hint(Loc.T("Install the MediaPipe models from the Full-body tracking tab first.",
-                    "先に全身トラッキングタブでMediaPipeモデルを取得してください。", "먼저 전신 트래킹 탭에서 MediaPipe 모델을 받으세요.",
-                    "请先在全身追踪页面获取 MediaPipe 模型。", "請先在全身追蹤頁面取得 MediaPipe 模型。"));
+                GuiControls.Hint(Loc.T("Download the full-body tracking models first.",
+                    "先に全身トラッキングタブでモデルを取得してください。", "먼저 전신 트래킹 탭에서 모델을 받으세요.",
+                    "请先在全身追踪页面下载模型。", "請先在全身追蹤頁面下載模型。"));
 
             if (working && GUILayout.Button(Loc.T("Cancel", "キャンセル", "취소", "取消", "取消"))) Cancel();
             if (!string.IsNullOrEmpty(_progress)) GuiControls.Hint(_progress);
@@ -185,7 +185,7 @@ namespace VRCast.UI
                 _temporaryJsonl = Path.Combine(Application.temporaryCachePath, "vrcast-animation-" + Guid.NewGuid().ToString("N") + ".jsonl");
                 _targetAvatar = _session.Current;
                 _progress = string.Empty;
-                _status = Loc.T("Starting MediaPipe…", "MediaPipeを起動中…", "MediaPipe 시작 중…", "正在启动 MediaPipe…", "正在啟動 MediaPipe…");
+                _status = Loc.T("Starting pose analysis…", "姿勢の解析を開始しています…", "자세 분석을 시작하는 중…", "正在开始姿势分析…", "正在開始姿勢分析…");
                 _process = _sidecar.StartVideoPoseExport(_videoPath, _temporaryJsonl, _sampleFps,
                     _settings.experimentalFbtUseGpu, line => { lock (_lines) _lines.Enqueue(line); });
             }

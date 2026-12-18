@@ -39,38 +39,55 @@ configure_stdio()
 
 # 保存先に書き出すモデル・実行時ライブラリの NOTICE。
 NOTICE = """\
-VRCast Experimental Full-Body Tracking uses the following models and
-Python packages. Model and package files are fetched onto the user's PC
-when the user selects Download Models; they are not bundled with VRCast.
+VRCast Full-Body Tracking uses the following models and Python packages.
+Model and package files are fetched onto the user's PC when the user
+selects Download Models; they are not bundled with VRCast.
 
 Models:
+- RTMW3D-X (OpenMMLab MMPose, ONNX conversion): Apache License 2.0 for the
+  model code and weights as published by OpenMMLab. Training datasets,
+  including COCO-WholeBody, have their own terms. COCO-WholeBody
+  annotations are marked research / non-commercial by their authors.
 - MediaPipe Pose Landmarker Heavy (BlazePose GHUM 3D): Apache License 2.0.
 - MediaPipe Hand Landmarker: Apache License 2.0.
 
 Python packages installed for camera capture and inference:
+- onnxruntime / onnxruntime-directml: MIT License.
 - mediapipe (MediaPipe Tasks): Apache License 2.0.
 - opencv-python (OpenCV Python bindings): Apache License 2.0.
 - pygrabber (Windows DirectShow camera enumeration): MIT License.
+- numpy: BSD-3-Clause.
 
 Transitive Python package dependencies are installed by pip. Refer to their
 package metadata and included license files for their respective notices.
 
 Sources:
+https://github.com/open-mmlab/mmpose
+https://huggingface.co/Soykaf/RTMW3D-x
+https://huggingface.co/Hfelabs/ergocapture-models
+https://github.com/microsoft/onnxruntime
 https://github.com/google-ai-edge/mediapipe
 https://github.com/opencv/opencv-python
 https://pypi.org/project/pygrabber/
-https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/latest/pose_landmarker_heavy.task
-https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task
+https://github.com/jin-s13/COCO-WholeBody
 """
 
-# (保存相対パス, URL, ライセンス名, zip 内の onnx を取り出すか)
+# (保存相対パス, URL, ライセンス名, zip 内の onnx を取り出すか, 期待 SHA-256。空なら初回の値を記録する)
 FILES = [
+    ("models/rtmw3d-x.onnx",
+     "https://huggingface.co/Soykaf/RTMW3D-x/resolve/main/onnx/rtmw3d-x_8xb64_cocktail14-384x288-b0a0eab7_20240626.onnx",
+     "Apache-2.0", False,
+     "4a289c0e99d47eb595e99679d9d4a2d1def1b4241f9adcbafba44b9ff585ebcd"),
+    ("models/rtmw3d-x-fp16w.onnx",
+     "https://huggingface.co/Hfelabs/ergocapture-models/resolve/main/rtmw3d-x-fp16w.onnx",
+     "Apache-2.0", False,
+     "dc276b94339c17d459902baad32652606ade51df1f8b3effb96b130b4a9e5f7a"),
     ("models/pose_landmarker_heavy.task",
      "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_heavy/float16/latest/pose_landmarker_heavy.task",
-     "Apache-2.0", False),
+     "Apache-2.0", False, ""),
     ("models/hand_landmarker.task",
      "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task",
-     "Apache-2.0", False),
+     "Apache-2.0", False, ""),
 ]
 
 OBSOLETE_FILES = (
@@ -337,6 +354,8 @@ def log(level, message):
 
 # 画面に出す短い名前。パスそのものは出さない
 LABELS = {
+    "models/rtmw3d-x.onnx": "RTMW3D-X",
+    "models/rtmw3d-x-fp16w.onnx": "RTMW3D-X（軽量）",
     "models/pose_landmarker_heavy.task": "MediaPipe BlazePose GHUM Heavy",
     "models/hand_landmarker.task": "MediaPipe の手・指",
 }
@@ -613,7 +632,7 @@ def extract_onnx(archive_path, destination):
 
 
 def ensure_camera_packages():
-    """プレビューに必要な OpenCV と、カメラ一覧用の pygrabber を今の Python へ入れる。"""
+    """カメラと推論に必要なパッケージが無ければ、今の Python へ入れる。"""
     missing = []
     try:
         import cv2  # noqa: F401
@@ -623,6 +642,14 @@ def ensure_camera_packages():
         import pygrabber  # noqa: F401
     except ImportError:
         missing.append("pygrabber>=0.2")
+    try:
+        import mediapipe  # noqa: F401
+    except ImportError:
+        missing.append("mediapipe>=1.4,<2")
+    try:
+        import onnxruntime  # noqa: F401
+    except ImportError:
+        missing.append(onnxruntime_package())
     if not missing:
         return
     log("INFO", "installing " + " ".join(missing))
@@ -630,12 +657,12 @@ def ensure_camera_packages():
 
 
 def environment_imports(python):
-    """MediaPipe Heavy とカメラ用の最小環境が使える状態なら True。"""
+    """RTMW 用 ONNX Runtime、MediaPipe、カメラ用の最小環境が使える状態なら True。"""
     if python is None or not Path(python).exists():
         return False
     completed = subprocess.run(
         [str(python), "-c", (
-            "import cv2, pygrabber, mediapipe; "
+            "import cv2, pygrabber, mediapipe, onnxruntime; "
             "from packaging.version import Version; "
             "assert Version(mediapipe.__version__) >= Version('1.4.0')"
         )],
@@ -647,9 +674,16 @@ def environment_imports(python):
 
 
 def environment_ready(python):
-    """軽量環境への切替と、MediaPipe import の両方が終わっていれば True。"""
-    marker = Path(python).parent.parent / "mediapipe-fbt-v1.complete" if python else None
+    """軽量環境への切替と、推論ランタイムの import が終わっていれば True。"""
+    marker = Path(python).parent.parent / "fbt-rtmw-v1.complete" if python else None
     return marker is not None and marker.exists() and environment_imports(python)
+
+
+def onnxruntime_package():
+    """Windows では DirectML 付きを優先し、CPU でも同じパッケージで動かす。"""
+    if sys.version_info >= (3, 11):
+        return "onnxruntime-directml>=1.17"
+    return "onnxruntime>=1.17"
 
 
 def saved_files(root):
@@ -679,13 +713,13 @@ def ensure_environment(root):
     index = _state["index"]
     count = _state["count"]
     source = Path(root) / "src" / "GEM-X"
-    marker = Path(python).parent.parent / "mediapipe-fbt-v1.complete"
+    marker = Path(python).parent.parent / "fbt-rtmw-v1.complete"
     if environment_ready(python):
         if _inside(source, root) and source.exists():
             progress(index, count, "旧姿勢モデルのソースを削除しています", force=True)
             shutil.rmtree(source)
         progress(index, count, "Python の環境は準備済みです", force=True)
-        log("INFO", "MediaPipe Python environment already ready")
+        log("INFO", "FBT Python environment already ready")
         return python
     if not python.exists():
         _minor, base = base_python()
@@ -714,18 +748,20 @@ def ensure_environment(root):
                 package.get("name", "") for package in packages
                 if package.get("name", "").lower().replace("_", "-").startswith((
                     "torch", "torchvision", "torchaudio", "triton", "nvidia-",
-                    "onnxruntime", "huggingface-hub", "gem-x",
+                    "huggingface-hub", "gem-x",
                 ))
             ]
             if obsolete:
                 progress(index, count, "旧GEM-X / CUDA Python パッケージを削除しています", force=True)
                 run_checked(pip_command(python, "uninstall", "-y", *obsolete))
 
-    progress(index, count, "MediaPipe とカメラ用パッケージを入れています", force=True)
-    run_checked(pip_command(python, "install", "opencv-python>=4.8,<5", "pygrabber>=0.2", "mediapipe>=1.4,<2"))
+    progress(index, count, "推論ランタイムとカメラ用パッケージを入れています", force=True)
+    run_checked(pip_command(
+        python, "install", "opencv-python>=4.8,<5", "pygrabber>=0.2",
+        "mediapipe>=1.4,<2", "numpy>=1.23", onnxruntime_package()))
     if not marker.exists():
         marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text("MediaPipe FBT v1\n", encoding="utf-8")
+        marker.write_text("VRCast FBT RTMW v1\n", encoding="utf-8")
 
     if _inside(source, root) and source.exists():
         progress(index, count, "旧GEM-X ソースを削除しています", force=True)
@@ -753,17 +789,22 @@ def install(explicit_dir):
     ensure_environment(root)
     manifest = {"files": {}}
     previous = saved_files(root)
-    for index, (relative, url, license_name, zipped) in enumerate(FILES, start=2):
+    for index, entry in enumerate(FILES, start=2):
+        relative, url, license_name, zipped = entry[:4]
+        expected = entry[4] if len(entry) > 4 else ""
         name = label_of(relative)
         progress(index, total, name, force=True)
         destination = root / relative
         key = relative.replace("\\", "/")
         # 前回の SHA-256 と一致するファイルは落とさない
         if file_matches(destination, previous.get(key)):
-            progress(index, total, name, "取得済み", force=True)
-            manifest["files"][key] = previous[key]
-            log("INFO", f"already saved {relative}")
-            continue
+            if expected and sha256_file(destination) != expected:
+                log("WARN", f"hash mismatch, downloading again {relative}")
+            else:
+                progress(index, total, name, "取得済み", force=True)
+                manifest["files"][key] = previous[key]
+                log("INFO", f"already saved {relative}")
+                continue
         if zipped:
             archive = root / "weights" / "yolox_humanart.zip"
             download(url, archive)
@@ -773,8 +814,12 @@ def install(explicit_dir):
         else:
             download(url, destination)
         progress(index, total, name, "100%  確認しています", force=True)
+        digest = sha256_file(destination)
+        if expected and digest != expected:
+            destination.unlink(missing_ok=True)
+            raise RuntimeError(f"hash_mismatch {relative}")
         manifest["files"][key] = {
-            "sha256": sha256_file(destination),
+            "sha256": digest,
             "url": url,
             "license": license_name,
         }
@@ -825,6 +870,9 @@ def verify(explicit_dir):
         expected = record.get("sha256")
         if not path.exists() or not expected or sha256_file(path) != expected:
             return False, "model_corrupt"
+    has_rtmw = "models/rtmw3d-x.onnx" in files or "models/rtmw3d-x-fp16w.onnx" in files
+    if not has_rtmw:
+        return False, "model_missing"
     required = (
         "models/pose_landmarker_heavy.task",
         "models/hand_landmarker.task",
