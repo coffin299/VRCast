@@ -8,13 +8,9 @@ Newest first. Each version is written in Japanese, then English.
 
 [日本語]
 - 書き出しツール: 書き出し中のシェーダーコンパイルを短くし、書き出したファイルも小さくした（詳しくは書き出しツールの更新履歴。アプリで使う見た目はそのまま）
-- 実験的な全身トラッキングを実装した
-- 実験的な.anim生成を実装した
 
 [English]
 - Converter: shader compiling during export is shorter, and exported files are smaller (see the converter changelog; the look in the app stays the same)
-- Implemented experimental full-body tracking
-- Implemented experimental .anim generation
 
 ■ 4.6.5 (2026-12-12)
 

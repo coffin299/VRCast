@@ -407,6 +407,12 @@ namespace VRCast.Core
         // 腕・手（指）のトラッキング（MediaPipe のみ）
         public bool trackingHands = true;
 
+        // 脚のトラッキング（MediaPipe。全身が映っているとき腰の向きと脚の曲げ。既定 OFF。VMC の全身とは別）
+        public bool trackingLegs;
+
+        // 全身トラッキング中に、カメラ映像上の位置で部屋を歩く（既定 OFF。OFF のあいだはその場に固定）
+        public bool trackingLegsWalk;
+
         // 腕の位置をアバターの体格に合わせる（手首の位置を写して IK で届かせ、顔の近くの手は顔を基準にする。OFF なら腕の向きだけ合わせる）
         public bool trackingArmMatchAvatar = true;
 
@@ -518,32 +524,6 @@ namespace VRCast.Core
         public string trackerPath = string.Empty;
         public string trackerCamera = string.Empty;
         public int trackerCameraIndex = -1;
-
-        // 全身トラッキング（1 台の Web カメラ。既定 OFF。重みはこの PC へ初回だけ取得する）
-        public bool experimentalFbtEnabled;
-        public bool experimentalFbtUseGpu = true;
-        // true のとき実験用 MediaPipe。既定は本命の RTMW3D-X
-        public bool experimentalFbtMediaPipe;
-        public int experimentalFbtWidth = 1920;
-        public int experimentalFbtHeight = 1080;
-        public int experimentalFbtFps = 30;
-        public float experimentalFbtUserHeight = 1.7f;
-        public bool experimentalFbtOscEnabled;
-        // 足が映っていないとき、脚と足だけ読込時の直立へ戻す（既定 ON）
-        public bool experimentalFbtStandWhenFeetHidden = true;
-
-        // この PC ごとのカメラ・Python・OSC の宛先と、身長合わせの結果（プリセットには入れない）
-        public string experimentalFbtCamera = string.Empty;
-        public int experimentalFbtCameraIndex = -1;
-        public string experimentalFbtPython = string.Empty;
-        public string experimentalFbtOscHost = "127.0.0.1";
-        public int experimentalFbtOscPort = 9000;
-        public bool experimentalFbtCalibrated;
-        public float experimentalFbtYaw;
-        public float experimentalFbtScale = 1f;
-        public Vector3 experimentalFbtNeutralHip;
-        public Vector2 experimentalFbtNeutralHipPixel;
-        public float experimentalFbtCalibrationBodyPixels;
 
         // カメラの傾き補正（専用キャリブで保存するクォータニオン。identity = 未補正。頭・腕・生データに同じものを掛ける）
         public float trackingTiltCorrectionX;
@@ -1660,35 +1640,6 @@ namespace VRCast.Core
             if (trackerCameraIndex < -1 || trackerCameraIndex > 255)
             {
                 trackerCameraIndex = -1;
-            }
-
-            // 実験的 FBT の解像度・回数・身長は範囲内へ。壊れた身長は 1.7 m
-            experimentalFbtWidth = Mathf.Clamp(experimentalFbtWidth, 320, 1920);
-            experimentalFbtHeight = Mathf.Clamp(experimentalFbtHeight, 240, 1080);
-            experimentalFbtFps = Mathf.Clamp(experimentalFbtFps, 1, 60);
-            experimentalFbtUserHeight = float.IsNaN(experimentalFbtUserHeight) || experimentalFbtUserHeight <= 0f
-                ? 1.7f
-                : Mathf.Clamp(experimentalFbtUserHeight, 0.5f, 2.5f);
-            experimentalFbtCamera ??= string.Empty;
-            experimentalFbtPython ??= string.Empty;
-            experimentalFbtOscHost = string.IsNullOrWhiteSpace(experimentalFbtOscHost)
-                ? "127.0.0.1"
-                : experimentalFbtOscHost.Trim();
-            experimentalFbtOscPort = Mathf.Clamp(experimentalFbtOscPort, MinTrackingPort, MaxTrackingPort);
-            if (experimentalFbtCameraIndex < -1 || experimentalFbtCameraIndex > 255)
-            {
-                experimentalFbtCameraIndex = -1;
-            }
-
-            experimentalFbtYaw = float.IsNaN(experimentalFbtYaw) ? 0f : Mathf.Repeat(experimentalFbtYaw + 180f, 360f) - 180f;
-            experimentalFbtScale = float.IsNaN(experimentalFbtScale) || experimentalFbtScale <= 0f
-                ? 1f
-                : Mathf.Clamp(experimentalFbtScale, 0.25f, 4f);
-            if (float.IsNaN(experimentalFbtNeutralHip.x) || float.IsNaN(experimentalFbtNeutralHip.y)
-                || float.IsNaN(experimentalFbtNeutralHip.z))
-            {
-                experimentalFbtNeutralHip = Vector3.zero;
-                experimentalFbtCalibrated = false;
             }
 
             // 傾き補正は不正値を identity へ

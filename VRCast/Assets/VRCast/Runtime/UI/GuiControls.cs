@@ -49,9 +49,6 @@ namespace VRCast.UI
         private static (string, int) _pendingKey;
         private static Rect _pendingRect;
 
-        // 次に区切りを調べるとき、直前の説明文の下には線を引かない（同じまとまりの次の項目）
-        private static bool _continueGroup;
-
         /// <summary>
         /// 横に並べるボタン用の配置指定。行の幅が足りないときに文字の幅より縮めて、パネルの右へはみ出さないようにする。
         /// </summary>
@@ -95,8 +92,6 @@ namespace VRCast.UI
             _cardTitle = title;
             _hintIndex = 0;
             _pendingHint = false;
-            // 前のイベントで残った「同じまとまり」は、この描画ではやり直す
-            _continueGroup = false;
         }
 
         private static void ResolvePendingHint()
@@ -107,51 +102,8 @@ namespace VRCast.UI
                 return;
             }
 
-            bool divider = GUILayoutUtility.GetLastRect() != _pendingRect;
-            // 呼び出し側が同じまとまりと指定したときは、間の線を消す
-            if (_continueGroup)
-            {
-                divider = false;
-                _continueGroup = false;
-            }
-
-            NextDividers[_pendingKey] = divider;
+            NextDividers[_pendingKey] = GUILayoutUtility.GetLastRect() != _pendingRect;
             _pendingHint = false;
-        }
-
-        /// <summary>
-        /// カード内の区切り線。説明文の線と同じ見た目で、項目のまとまりの境目に引く。
-        /// </summary>
-        public static void Rule()
-        {
-            if (!_inCard)
-            {
-                return;
-            }
-
-            // 直前の説明文は、この線より前で区切る
-            ResolvePendingHint();
-            Rect row = GUILayoutUtility.GetRect(1f, DividerSpacing, GUILayout.ExpandWidth(true));
-            if (Event.current.type != EventType.Repaint)
-            {
-                return;
-            }
-
-            UiTheme theme = UiTheme.Current;
-            Color previous = GUI.color;
-            GUI.color = theme != null ? theme.Divider : Color.gray;
-            GUI.DrawTexture(
-                new Rect(row.x, Mathf.Round(row.y + row.height * 0.5f), row.width, DividerThickness),
-                Texture2D.whiteTexture);
-            GUI.color = previous;
-        }
-
-        /// <summary>
-        /// 直前の説明文と、このあと描く項目を同じまとまりにする（間に線を引かない）。
-        /// </summary>
-        public static void ContinueGroup()
-        {
-            _continueGroup = true;
         }
 
         /// <summary>

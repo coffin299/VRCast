@@ -22,7 +22,6 @@ namespace VRCast.UI
         private readonly TrackerProcess _process;
         private readonly TrackingSkeletonView _skeleton;
         private readonly AppSettings _settings;
-        private readonly FbtSidecarProcess _fbt;
 
         // 入力途中のポート文字列（同梱トラッカー用と VMC 用。確定するまで設定へ反映しない）
         private string _portInput;
@@ -36,16 +35,6 @@ namespace VRCast.UI
 
         // トラッキング FPS の欄への直接入力用
         private string _trackingFpsInput = string.Empty;
-
-        // 実験的 FBT の入力途中（フォーカスが外れたときだけ設定へ書く。入力のたびに起動し直さない）
-        private string _fbtWidthInput = "1920";
-        private string _fbtHeightInput = "1080";
-        private string _fbtFpsInput = "30";
-        private string _fbtUserHeightInput = "1.7";
-        private string _fbtOscPortInput = "9000";
-
-        // 実験的 FBT のカメラ一覧を、空のとき 1 回だけ取りに行く
-        private bool _fbtCamerasRequested;
 
         // ファイアウォール許可の実行中と結果（null = 未表示、空文字 = 成功、それ以外 = 失敗理由）
         private Task<string> _firewallPending;
@@ -111,7 +100,7 @@ namespace VRCast.UI
 
         public TrackingSection(
             AvatarSession session, IFaceTrackingProvider tracker, TrackerProcess process,
-            TrackingSkeletonView skeleton, AppSettings settings, FbtSidecarProcess fbt = null)
+            TrackingSkeletonView skeleton, AppSettings settings)
         {
             _avatar = new AvatarComponentCache(session);
             _gazeShapes = new GazeShapeEditor(session, _avatar, settings);
@@ -121,7 +110,6 @@ namespace VRCast.UI
             _process = process;
             _skeleton = skeleton;
             _settings = settings;
-            _fbt = fbt;
             SyncFromSettings();
         }
 
@@ -132,11 +120,6 @@ namespace VRCast.UI
         {
             _portInput = _settings.trackingPort.ToString();
             _vmcPortInput = _settings.vmcPort.ToString();
-            _fbtWidthInput = _settings.experimentalFbtWidth.ToString();
-            _fbtHeightInput = _settings.experimentalFbtHeight.ToString();
-            _fbtFpsInput = _settings.experimentalFbtFps.ToString();
-            _fbtUserHeightInput = _settings.experimentalFbtUserHeight.ToString("0.00");
-            _fbtOscPortInput = _settings.experimentalFbtOscPort.ToString();
         }
 
         /// <summary>
@@ -218,16 +201,30 @@ namespace VRCast.UI
 
         private void DrawHold()
         {
-            _settings.trackingStopWithoutFace = GUILayout.Toggle(
-                _settings.trackingStopWithoutFace,
+            // 全身トラッキング中は顔が無くても止めない。表示は OFF にして、保存値は残す
+            bool fullBody = LegTrackingDriver.BlocksOtherMotion(_settings);
+            _settings.trackingStopWithoutFace = GuiControls.ToggleUnlessLocked(
+                _settings.trackingStopWithoutFace, fullBody,
                 Loc.T("Don't track unless a face is found", "顔が見つからないときはトラッキングしない",
                     "얼굴을 찾지 못하면 트래킹하지 않기", "找不到脸时不进行追踪", "找不到臉時不進行追蹤"));
-            GuiControls.Hint(Loc.T(
-                "While this is on, the head, tracked gaze, expressions, hands and body all return to rest when your face is not in frame. Look at camera keeps working. The camera stays on, and tracking resumes when your face returns. Off by default.",
-                "ON の間は、顔が映っていないとき、頭・トラッキングの視線・表情・手・体をすべて止めて待機の姿勢に戻します。カメラ目線は続きます。カメラは起動したままなので、顔が戻ると再開します。既定は OFF です。",
-                "켜져 있는 동안 얼굴이 화면에 없으면 머리·트래킹 시선·표정·손·몸을 모두 멈추고 대기 자세로 되돌립니다. 카메라 시선은 계속됩니다. 카메라는 켜 둔 채로 얼굴이 돌아오면 다시 시작합니다. 기본값은 꺼짐입니다.",
-                "开启后，画面中没有脸时，头部、追踪的视线、表情、手和身体都会停止并回到待机姿势。看向镜头会继续。摄像头保持开启，脸回来后会继续追踪。默认关闭。",
-                "開啟後，畫面中沒有臉時，頭部、追蹤的視線、表情、手和身體都會停止並回到待機姿勢。看向鏡頭會繼續。攝影機保持開啟，臉回來後會繼續追蹤。預設關閉。"));
+            if (fullBody)
+            {
+                GuiControls.Hint(Loc.T(
+                    "Turned off while full body tracking (MediaPipe) is on. Your previous setting returns when you turn it off.",
+                    "全身トラッキング（MediaPipe）が ON のあいだは使えません。OFF にすると、それまでの設定に戻ります。",
+                    "전신 트래킹(MediaPipe)이 켜져 있는 동안에는 사용할 수 없습니다. 끄면 이전 설정으로 돌아갑니다.",
+                    "全身追踪（MediaPipe）开启期间无法使用。关闭后会恢复原来的设置。",
+                    "全身追蹤（MediaPipe）開啟期間無法使用。關閉後會恢復原來的設定。"));
+            }
+            else
+            {
+                GuiControls.Hint(Loc.T(
+                    "While this is on, the head, tracked gaze, expressions, hands and body all return to rest when your face is not in frame. Look at camera keeps working. The camera stays on, and tracking resumes when your face returns. Off by default.",
+                    "ON の間は、顔が映っていないとき、頭・トラッキングの視線・表情・手・体をすべて止めて待機の姿勢に戻します。カメラ目線は続きます。カメラは起動したままなので、顔が戻ると再開します。既定は OFF です。",
+                    "켜져 있는 동안 얼굴이 화면에 없으면 머리·트래킹 시선·표정·손·몸을 모두 멈추고 대기 자세로 되돌립니다. 카메라 시선은 계속됩니다. 카메라는 켜 둔 채로 얼굴이 돌아오면 다시 시작합니다. 기본값은 꺼짐입니다.",
+                    "开启后，画面中没有脸时，头部、追踪的视线、表情、手和身体都会停止并回到待机姿势。看向镜头会继续。摄像头保持开启，脸回来后会继续追踪。默认关闭。",
+                    "開啟後，畫面中沒有臉時，頭部、追蹤的視線、表情、手和身體都會停止並回到待機姿勢。看向鏡頭會繼續。攝影機保持開啟，臉回來後會繼續追蹤。預設關閉。"));
+            }
 
             // 離席はパネル下部のボタンでも切り替える。止まっている理由を知らせる
             if (_settings.trackingAway)
@@ -239,7 +236,7 @@ namespace VRCast.UI
                     "正在离开。再按一次面板底部的「离开」或其快捷键即可恢复。",
                     "正在離席。再按一次面板底部的「離席」或其快捷鍵即可恢復。"));
             }
-            else if (_settings.trackingStopWithoutFace && (_tracker == null || !_tracker.TryGetFrame(out _)))
+            else if (!fullBody && _settings.trackingStopWithoutFace && (_tracker == null || !_tracker.TryGetFrame(out _)))
             {
                 GuiControls.Hint(Loc.T(
                     "No face is in frame, so tracking is paused.",
@@ -293,16 +290,10 @@ namespace VRCast.UI
                 var source = (TrackingSource)i;
                 GUILayout.BeginHorizontal();
 
-                // 全身トラッキングがオンのあいだは、どの方式もオフに見える。選ぶと全身側はカメラを離す
-                bool selected = !_settings.experimentalFbtEnabled && _settings.trackingSource == source;
+                // 選択中を OFF にはできない（どれか 1 つは必ず ON）
+                bool selected = _settings.trackingSource == source;
                 if (GUILayout.Toggle(selected, labels[i]) && !selected)
                 {
-                    if (_settings.experimentalFbtEnabled && _fbt != null)
-                    {
-                        _fbt.ReleaseCamera();
-                    }
-
-                    _settings.experimentalFbtEnabled = false;
                     _settings.trackingSource = source;
                 }
 
@@ -333,14 +324,11 @@ namespace VRCast.UI
                 "PC 부하는 이 PC의 CPU 부하 기준입니다 (MediaPipe는 절약, OpenSeeFace는 저부하 모드에서 낮아집니다)",
                 "电脑负载为本机 CPU 负载的参考（MediaPipe 在节能模式、OpenSeeFace 在低负载模式下会降低）",
                 "電腦負載為本機 CPU 負載的參考（MediaPipe 在節能模式、OpenSeeFace 在低負載模式下會降低）"));
-            if (_settings.experimentalFbtEnabled)
+
+            // 全身トラッキングは入力元のすぐ下（MediaPipe の体を使うときだけ。一覧から離れないように）
+            if (TrackingSourceInfo.HasArms(_settings.trackingSource))
             {
-                GuiControls.Hint(Loc.T(
-                    "Full-body tracking is on, so these methods are paused. Choosing one turns full-body tracking off and releases the camera.",
-                    "全身トラッキングがオンのため、これらの方式は止まっています。どれかを選ぶと全身トラッキングは止まり、カメラを離します。",
-                    "전신 트래킹이 켜져 있어 이 방식들은 멈춰 있습니다. 하나를 고르면 전신 트래킹이 꺼지고 카메라를 놓습니다.",
-                    "全身追踪已开启，因此这些方式已暂停。选择其中一项会关闭全身追踪并放开摄像头。",
-                    "全身追蹤已開啟，因此這些方式已暫停。選擇其中一項會關閉全身追蹤並放開攝影機。"));
+                DrawMediaPipeBody();
             }
         }
 
@@ -452,19 +440,11 @@ namespace VRCast.UI
                     "臉部來自 iPhone，手臂和手來自網路攝影機（MediaPipe）。iPhone 沒有資料時改用網路攝影機的臉部。"));
             }
 
-            // 全身トラッキングの OSC の直後に続くと、動きのなめらかさがその設定に見える。線で区切る
-            // （併用の説明文は、その直下に同じ線が付く）
-            if (!TrackingSourceInfo.IsHybrid(_settings.trackingSource))
-            {
-                GuiControls.Rule();
-            }
-
             DrawMotionSmoothing();
 
-            // トラッカーの動作は同梱の MediaPipe 版（併用を含む）のみ。なめらかさと同じまとまり
+            // トラッカーの動作は同梱の MediaPipe 版（併用を含む）のみ
             if (TrackingSourceInfo.BundledTrackerOf(_settings.trackingSource) == TrackingSource.MediaPipe)
             {
-                GuiControls.ContinueGroup();
                 DrawTrackerMode();
             }
 
@@ -477,7 +457,7 @@ namespace VRCast.UI
             // 全身は受信できる入力元（VMC）のみ
             if (TrackingSourceInfo.HasFullBody(_settings.trackingSource))
             {
-                DrawVmcFullBody();
+                DrawFullBody();
             }
 
             // パーフェクトシンク・表情の反映は ARKit の値を受信できる入力元（MediaPipe・VMC・iFacialMocap）のみ
@@ -603,6 +583,68 @@ namespace VRCast.UI
             }
         }
 
+        private void DrawMediaPipeBody()
+        {
+            GUILayout.BeginHorizontal();
+            _settings.trackingLegs = GUILayout.Toggle(
+                _settings.trackingLegs,
+                Loc.T("Full body tracking (MediaPipe)", "全身トラッキング（MediaPipe）", "전신 트래킹 (MediaPipe)",
+                    "全身追踪（MediaPipe）", "全身追蹤（MediaPipe）"),
+                GUILayout.ExpandWidth(false));
+            UiTheme theme = UiTheme.Current;
+            GUILayout.Label(
+                Loc.T("Experimental, not recommended", "試験的・非推奨", "실험적 · 비권장", "试验性 · 不推荐", "試驗性 · 不推薦"),
+                theme != null ? theme.ErrorText : GUI.skin.label,
+                GUILayout.ExpandWidth(false));
+            GUILayout.FlexibleSpace();
+            GUILayout.EndHorizontal();
+            GuiControls.Hint(Loc.T(
+                "Bends the hips and legs to match your pose when your whole body is in frame. The foot follows the heel and toes when both are visible. A face close-up or a desk leaves the legs in the idle pose. Off by default.",
+                "全身がカメラに映っているとき、腰の向きと脚の曲げを合わせます。かかとと足先が映っていれば足の向きも合わせます。顔のアップや机に座って足が映らないときは待機ポーズのままです。既定は OFF。",
+                "전신이 카메라에 보일 때 허리 방향과 다리 굽힘을 맞춥니다. 발뒤꿈치와 발끝이 보이면 발의 방향도 맞춥니다. 얼굴 클로즈업이나 책상에 앉아 발이 안 보이면 대기 포즈 그대로입니다. 기본은 꺼짐.",
+                "全身进入画面时，让腰的朝向和腿的弯曲跟上姿势。脚跟和脚尖都可见时，脚的朝向也会跟上。脸部特写或坐在桌前看不到脚时，腿保持待机姿势。默认关闭。",
+                "全身進入畫面時，讓腰的朝向和腿的彎曲跟上姿勢。腳跟和腳尖都可見時，腳的朝向也會跟上。臉部特寫或坐在桌前看不到腳時，腿保持待機姿勢。預設關閉。"));
+
+            if (!_settings.trackingLegs)
+            {
+                return;
+            }
+
+            // 映像上の位置で腰を動かす。既定はその場に固定
+            _settings.trackingLegsWalk = GUILayout.Toggle(
+                _settings.trackingLegsWalk,
+                Loc.T("Walk around the room (not fixed)", "部屋を歩き回る（固定しない）", "방 안을 걸어 다니기 (고정 안 함)",
+                    "在房间里走动（不固定）", "在房間裡走動（不固定）"));
+            GuiControls.Hint(Loc.T(
+                "Moves the avatar with where you stand in the camera view. The first position is the start. Reset Head sets the start again. Off by default.",
+                "カメラに映った位置に合わせてアバターも動きます。最初に映った場所が開始位置です。顔の向きのリセットで開始位置も取り直します。既定は OFF。",
+                "카메라에 보이는 위치에 맞춰 아바타도 움직입니다. 처음 보인 곳이 시작 위치입니다. 얼굴 방향 초기화로 시작 위치도 다시 잡습니다. 기본은 꺼짐.",
+                "虚拟形象会跟着你在画面中的位置移动。第一次出现的位置是起点。重置头部朝向时也会重设起点。默认关闭。",
+                "虛擬形象會跟著你在畫面中的位置移動。第一次出現的位置是起點。重設頭部朝向時也會重設起點。預設關閉。"));
+
+            var driver = _avatar.Get<LegTrackingDriver>();
+            if (driver == null)
+            {
+                return;
+            }
+
+            if (!driver.IsAvailable)
+            {
+                GuiControls.Hint(Loc.T("Full body: not available for this avatar", "全身: このアバターでは使えません",
+                    "전신: 이 아바타에서는 사용할 수 없음", "全身：此虚拟形象不可用", "全身：此虛擬形象無法使用"));
+            }
+            else if (driver.IsTracking)
+            {
+                GuiControls.Hint(Loc.T("Full body: tracking", "全身: トラッキング中", "전신: 트래킹 중",
+                    "全身：追踪中", "全身：追蹤中"));
+            }
+            else
+            {
+                GuiControls.Hint(Loc.T("Full body: not visible (idle pose)", "全身: 映っていません（待機ポーズ）",
+                    "전신: 보이지 않음 (대기 포즈)", "全身：未拍到（待机姿势）", "全身：未拍到（待機姿勢）"));
+            }
+        }
+
         private void DrawFingertipIdle()
         {
             _settings.trackingIdleWithoutFingertips = GUILayout.Toggle(
@@ -700,7 +742,7 @@ namespace VRCast.UI
             }
         }
 
-        private void DrawVmcFullBody()
+        private void DrawFullBody()
         {
             _settings.trackingVmcBody = GUILayout.Toggle(
                 _settings.trackingVmcBody,
@@ -1332,29 +1374,50 @@ namespace VRCast.UI
                 "当面部正确但手臂和上半身左右相反时开启（例如 iPhone 面部 + 摄像头手臂）。只交换身体（手臂、手、腿、肩部扭转/倾斜）；头部朝向和面部仍跟随镜像设置。",
                 "當臉部正確但手臂與上半身左右相反時開啟（例如 iPhone 臉部 + 網路攝影機手臂）。只交換身體（手臂、手、腿、肩部扭轉／傾斜）；頭部朝向與臉部仍跟隨鏡像設定。"));
 
-            // 頭の位置に合わせた体の動かし方
+            // 頭の位置に合わせた体の動かし方。全身トラッキング中は腰と脚が別系統なので使わず、操作も止める
+            bool fullBody = LegTrackingDriver.BlocksOtherMotion(_settings);
             string[] labels =
             {
                 Loc.T("Lean (feet fixed)", "傾ける（足は固定）", "기울이기 (발 고정)", "倾斜（脚部固定）", "傾斜（腳部固定）"),
                 Loc.T("Move (whole body)", "体ごと動かす", "몸 전체 움직이기", "整体移动", "整體移動"),
                 Loc.T("Lean + move", "傾ける + 体ごと", "기울이기 + 몸 전체", "倾斜 + 整体移动", "傾斜 + 整體移動"),
             };
-            _settings.trackingBodyMotion = (BodyMotion)GuiControls.EnumSelector(
+            bool gui = GUI.enabled;
+            if (fullBody)
+            {
+                GUI.enabled = false;
+            }
+
+            int motion = GuiControls.EnumSelector(
                 Loc.T("Body", "体の動き", "몸의 움직임", "身体动作", "身體動作"), labels, (int)_settings.trackingBodyMotion);
-            _settings.trackingBodyLean = GuiControls.Slider(
+            float lean = GuiControls.Slider(
                 Loc.T("Body strength", "体の動きの強さ", "몸 움직임 강도", "身体动作强度", "身體動作強度"),
                 _settings.trackingBodyLean, 0f, AppSettings.MaxTrackingBodyLean);
-            _settings.trackingPlantFeet = GUILayout.Toggle(
-                _settings.trackingPlantFeet,
+            bool plantFeet = GUILayout.Toggle(
+                fullBody ? false : _settings.trackingPlantFeet,
                 Loc.T("Full body (keep feet planted)", "全身モード（足を固定）", "전신 모드 (발 고정)", "全身模式（固定脚部）",
                     "全身模式（固定腳部）"));
+            GUI.enabled = gui;
+            if (!fullBody)
+            {
+                _settings.trackingBodyMotion = (BodyMotion)motion;
+                _settings.trackingBodyLean = lean;
+                _settings.trackingPlantFeet = plantFeet;
+            }
 
-            GuiControls.Hint(Loc.T(
-                "For showing the whole body. The hips follow the upper body's lean and movement while the feet stay on the floor and the knees bend.",
-                "全身を映すとき向けです。足を床に付けたまま、腰も上半身の傾き・移動についていき、膝の曲げで吸収します。",
-                "전신을 비출 때 사용합니다. 발을 바닥에 둔 채 허리도 상체의 기울기·이동을 따라가고 무릎을 굽혀 흡수합니다.",
-                "适合显示全身时使用。脚保持贴地，腰部也跟随上半身的倾斜和移动，由膝盖弯曲吸收。",
-                "適合顯示全身時使用。腳保持貼地，腰部也跟隨上半身的傾斜和移動，由膝蓋彎曲吸收。"));
+            GuiControls.Hint(fullBody
+                ? Loc.T(
+                    "Turned off while full body tracking (MediaPipe) is on. Your previous settings return when you turn it off.",
+                    "全身トラッキング（MediaPipe）が ON のあいだは使えません。OFF にすると、それまでの設定に戻ります。",
+                    "전신 트래킹(MediaPipe)이 켜져 있는 동안에는 사용할 수 없습니다. 끄면 이전 설정으로 돌아갑니다.",
+                    "全身追踪（MediaPipe）开启期间无法使用。关闭后会恢复原来的设置。",
+                    "全身追蹤（MediaPipe）開啟期間無法使用。關閉後會恢復原來的設定。")
+                : Loc.T(
+                    "For showing the whole body. The hips follow the upper body's lean and movement while the feet stay on the floor and the knees bend.",
+                    "全身を映すとき向けです。足を床に付けたまま、腰も上半身の傾き・移動についていき、膝の曲げで吸収します。",
+                    "전신을 비출 때 사용합니다. 발을 바닥에 둔 채 허리도 상체의 기울기·이동을 따라가고 무릎을 굽혀 흡수합니다.",
+                    "适合显示全身时使用。脚保持贴地，腰部也跟随上半身的倾斜和移动，由膝盖弯曲吸收。",
+                    "適合顯示全身時使用。腳保持貼地，腰部也跟隨上半身的傾斜和移動，由膝蓋彎曲吸收。"));
 
             _settings.trackingGaze = GuiControls.Slider(
                 Loc.T("Eye gaze", "視線の強さ", "시선 강도", "视线强度", "視線強度"),
@@ -1559,505 +1622,6 @@ namespace VRCast.UI
             }
 
             GuiControls.EndCard();
-        }
-
-        /// <summary>
-        /// 取得中の状態名。内部の英語トークンは、画面の言語にする。
-        /// </summary>
-        private static string DescribeFbtStatus(string status)
-        {
-            switch (status)
-            {
-                case "Installing":
-                    return Loc.T("Downloading", "取得中", "받는 중", "下载中", "下載中");
-                case "Installed":
-                    return Loc.T("Download finished", "取得しました", "받기가 끝났습니다", "下载完成", "下載完成");
-                case "Starting":
-                    return Loc.T("Initializing", "初期化中", "초기화 중", "正在初始化", "正在初始化");
-                case "initializing":
-                    return Loc.T("Initializing", "初期化中", "초기화 중", "正在初始化", "正在初始化");
-                case "Stopped":
-                    return Loc.T("Stopped", "停止", "중지", "已停止", "已停止");
-                case "Not started":
-                    return Loc.T("Not started", "未開始", "시작 안 함", "未开始", "未開始");
-                case "python_missing":
-                    return Loc.T("Python is not installed", "Python がありません", "Python이 없습니다", "未安装 Python", "未安裝 Python");
-                case "python_unsupported":
-                    return Loc.T("This Python cannot be used", "この Python では使えません", "이 Python은 사용할 수 없습니다", "此 Python 无法使用", "此 Python 無法使用");
-                default:
-                    return status;
-            }
-        }
-
-        /// <summary>
-        /// 初期化中の英語ログを、画面上では読みやすい日本語にする。
-        /// </summary>
-        private static string DescribeFbtProgress(string message)
-        {
-            if (message.StartsWith("MediaPipe: initializing BlazePose GHUM Heavy", StringComparison.Ordinal))
-            {
-                return Loc.T("Loading BlazePose GHUM Heavy", "BlazePose GHUM Heavy を読み込んでいます",
-                    "BlazePose GHUM Heavy 불러오는 중", "正在加载 BlazePose GHUM Heavy", "正在載入 BlazePose GHUM Heavy")
-                    + message.Substring("MediaPipe: initializing BlazePose GHUM Heavy".Length);
-            }
-
-            if (message.StartsWith("First frame:", StringComparison.Ordinal))
-            {
-                return Loc.T("Preparing first frame", "初回フレームを処理しています",
-                    "첫 프레임 처리 중", "正在处理第一帧", "正在處理第一幀")
-                    + message.Substring("First frame:".Length);
-            }
-
-            if (message.StartsWith("RTMW3D-X: initializing on ", StringComparison.Ordinal))
-            {
-                return Loc.T("Loading RTMW3D-X", "RTMW3D-X を読み込んでいます",
-                    "RTMW3D-X 불러오는 중", "正在加载 RTMW3D-X", "正在載入 RTMW3D-X")
-                    + message.Substring("RTMW3D-X: initializing on ".Length);
-            }
-
-            switch (message)
-            {
-                case "Python: importing MediaPipe Tasks":
-                    return Loc.T("Importing MediaPipe", "MediaPipe を読み込んでいます", "MediaPipe 불러오는 중", "正在加载 MediaPipe", "正在載入 MediaPipe");
-                case "Python: importing ONNX Runtime":
-                    return Loc.T("Importing ONNX Runtime", "ONNX Runtime を読み込んでいます", "ONNX Runtime 불러오는 중", "正在加载 ONNX Runtime", "正在載入 ONNX Runtime");
-                default:
-                    return message;
-            }
-        }
-
-        /// <summary>
-        /// モデル取得の項目と割合。割合がまだ無いあいだは、動く帯だけ出す。
-        /// </summary>
-        private void DrawFbtInstallProgress()
-        {
-            if (_fbt == null || !_fbt.IsInstalling)
-            {
-                return;
-            }
-
-            string text = _fbt.InstallProgress;
-            if (string.IsNullOrEmpty(text) || text == "Starting")
-            {
-                GuiControls.Hint(Loc.T("Preparing…", "準備しています…", "준비 중…", "正在准备…", "正在準備…"));
-                DrawFbtInstallMeter(-1f);
-                return;
-            }
-
-            if (!FbtPacket.TryParseInstallProgress(text, out FbtInstallProgress progress))
-            {
-                GuiControls.Hint(text);
-                DrawFbtInstallMeter(-1f);
-                return;
-            }
-
-            string label = progress.Count > 0
-                ? progress.Index + "/" + progress.Count + "  " + progress.Label
-                : progress.Label;
-            GuiControls.Hint(label);
-            DrawFbtInstallMeter(progress.ItemFraction);
-        }
-
-        /// <summary>
-        /// 取得の横棒。fraction が 0 未満のときは、割合の代わりに動く帯を描く。
-        /// </summary>
-        private static void DrawFbtInstallMeter(float fraction)
-        {
-            // カードの幅を押し広げない
-            Rect row = GUILayoutUtility.GetRect(1f, 12f, GUILayout.MinWidth(0f), GUILayout.ExpandWidth(true));
-            if (Event.current.type != EventType.Repaint)
-            {
-                return;
-            }
-
-            UiTheme theme = UiTheme.Current;
-            Color previous = GUI.color;
-            GUI.color = theme != null ? theme.Divider : new Color(0f, 0f, 0f, 0.25f);
-            GUI.DrawTexture(row, Texture2D.whiteTexture);
-            Color fillColor = theme != null && theme.Dark
-                ? new Color32(196, 124, 72, 255)
-                : new Color32(166, 98, 52, 255);
-            Rect fill = row;
-            if (fraction >= 0f)
-            {
-                fill.width = row.width * Mathf.Clamp01(fraction);
-            }
-            else
-            {
-                float band = Mathf.Max(24f, row.width * 0.28f);
-                float span = Mathf.Max(0f, row.width - band);
-                float x = span * Mathf.PingPong(Time.unscaledTime * 0.65f, 1f);
-                fill = new Rect(row.x + x, row.y, Mathf.Min(band, row.width), row.height);
-            }
-
-            if (fill.width > 0.5f)
-            {
-                GUI.color = fillColor;
-                GUI.DrawTexture(fill, Texture2D.whiteTexture);
-            }
-
-            GUI.color = previous;
-        }
-
-        /// <summary>
-        /// Python が無い、または 3.15 だけで使えないときに、公式の入れ方を出す。
-        /// </summary>
-        private void DrawFbtPythonNotice()
-        {
-            if (_fbt == null)
-            {
-                return;
-            }
-
-            bool unsupported = _fbt.Status == "python_unsupported";
-            if (_fbt.PythonInstalled && !unsupported)
-            {
-                return;
-            }
-
-            GuiControls.Hint(Loc.T(
-                "Install Python 3.14 (3.12 or 3.13 also works). Python 3.15 cannot be used.",
-                "Python 3.14 を入れてください（3.12 か 3.13 でも可）。3.15 は使えません。",
-                "Python 3.14를 설치하세요 (3.12나 3.13도 가능). 3.15는 사용할 수 없습니다.",
-                "请安装 Python 3.14（3.12 或 3.13 也可以）。不能使用 3.15。",
-                "請安裝 Python 3.14（3.12 或 3.13 也可以）。不能使用 3.15。"));
-            GuiControls.Hint(Loc.T(
-                "Use the official 64-bit Windows installer. Then press Download models.",
-                "公式の Windows 版（64-bit）です。入れたら「モデルを取得」を押してください。",
-                "공식 Windows 버전(64-bit)입니다. 설치한 뒤 모델 받기를 누르세요.",
-                "请用官方的 64 位 Windows 安装包。安装后按下载模型。",
-                "請用官方的 64 位元 Windows 安裝檔。安裝後按下載模型。"));
-            if (GUILayout.Button(
-                Loc.T("Get Python 3.14", "Python 3.14 を入手", "Python 3.14 받기", "获取 Python 3.14", "取得 Python 3.14"),
-                GUILayout.MinWidth(0f), GUILayout.ExpandWidth(true)))
-            {
-                Application.OpenURL("https://www.python.org/ftp/python/3.14.11/python-3.14.11-amd64.exe");
-            }
-        }
-
-        /// <summary>
-        /// 全身トラッキングタブ。カメラ・OSC・キャリブレーションはここだけ。
-        /// </summary>
-        public void DrawFullBody()
-        {
-            GuiControls.BeginCard(Loc.T(
-                "Full-body tracking", "全身トラッキング", "전신 트래킹", "全身追踪", "全身追蹤"));
-            DrawExperimentalFbt();
-            GuiControls.EndCard();
-        }
-
-        /// <summary>
-        /// 全身トラッキングの中身。トラッキングタブの方式とは同時にカメラを使わない。
-        /// </summary>
-        private void DrawExperimentalFbt()
-        {
-            GuiControls.Hint(Loc.T(
-                "Off by default. One webcam moves the body and fingers. RTMW3D-X is the main model; MediaPipe stays available as an experimental option. Models are downloaded separately. This cannot run together with a method on the Tracking tab.",
-                "既定は OFF。Web カメラ 1 台で体と指を動かします。本命は RTMW3D-X で、MediaPipe は実験用に残せます。モデルはアプリに含めず、この PC へ別途取得します。トラッキングタブの方式とは同時に動きません。",
-                "기본은 꺼짐. 웹캠 1대로 몸과 손가락을 움직입니다. 기본 모델은 RTMW3D-X이고 MediaPipe는 실험용입니다. 모델은 앱에 넣지 않고 따로 받습니다. 트래킹 탭의 방식과는 동시에 움직이지 않습니다.",
-                "默认关闭。一台网络摄像头驱动身体和手指。主模型是 RTMW3D-X，MediaPipe 作为实验选项保留。模型不随应用附带，需另行下载。不能与追踪标签页的方式同时使用。",
-                "預設關閉。一台網路攝影機驅動身體和手指。主模型是 RTMW3D-X，MediaPipe 作為實驗選項保留。模型不隨應用附帶，需另行下載。不能與追蹤分頁的方式同時使用。"));
-            GuiControls.Hint(Loc.T(
-                "Keep your whole body in the camera view.",
-                "カメラに全身が映るようにしてください",
-                "카메라에 전신이 나오게 해 주세요.",
-                "请让全身出现在摄像头画面中。",
-                "請讓全身出現在攝影機畫面中。"));
-            bool fullBody = _settings.experimentalFbtEnabled;
-            bool nextFullBody = GUILayout.Toggle(
-                fullBody,
-                Loc.T("Enable full-body tracking", "全身トラッキングを有効にする",
-                    "전신 트래킹 사용", "启用全身追踪", "啟用全身追蹤"));
-            if (nextFullBody != fullBody)
-            {
-                _settings.experimentalFbtEnabled = nextFullBody;
-                if (nextFullBody)
-                {
-                    // 同梱トラッカーがカメラを持ったままだと、こちらでは一覧も起動もできない
-                    _process.ReleaseCamera();
-                    _fbtCamerasRequested = false;
-                }
-                else if (_fbt != null)
-                {
-                    _fbt.ReleaseCamera();
-                }
-            }
-            DrawFbtPythonNotice();
-            DrawFbtLicenses();
-            DrawFbtBackend();
-            // 取得は押してほしい操作なので、更新ボタンと同じ茶色にする。
-            // 取得中に無効化すると色が薄くなるため、色は残して連打だけ無視する
-            bool canDownload = _fbt != null;
-            UiTheme theme = UiTheme.Current;
-            GUI.enabled = canDownload;
-            if (GUILayout.Button(
-                    Loc.T("Download models", "モデルを取得", "모델 받기", "下载模型", "下載模型"),
-                    theme != null ? theme.AccentButton : GUI.skin.button,
-                    GuiControls.Shrinkable,
-                    GUILayout.ExpandWidth(true))
-                && canDownload
-                && !_fbt.IsInstalling)
-            {
-                _fbt.BeginInstall();
-            }
-
-            GUI.enabled = true;
-            if (_fbt == null)
-            {
-                return;
-            }
-
-            GuiControls.Hint(Loc.T("Status", "状態", "상태", "状态", "狀態") + ": " + DescribeFbtStatus(_fbt.Status));
-            DrawFbtInstallProgress();
-
-            FbtStatusMessage status = _fbt.LatestStatus;
-            if (status != null)
-            {
-                if (!string.IsNullOrWhiteSpace(status.message))
-                {
-                    GuiControls.Hint(Loc.T("Progress", "処理中", "처리 중", "处理中", "處理中")
-                        + ": " + DescribeFbtProgress(status.message));
-                }
-
-                GuiControls.Hint($"device {status.device}  model {status.model}  motion {status.motion}");
-                GuiControls.Hint($"input {status.input_fps:0.0} fps  infer {status.infer_fps:0.0} fps  {status.infer_ms:0} ms");
-                GuiControls.Hint($"body {status.body}  L {status.left_hand}  R {status.right_hand}");
-            }
-
-            DrawFbtComputeMode();
-            DrawFbtCamera();
-            GUILayout.BeginHorizontal();
-            GUILayout.Label(Loc.T("Width", "幅", "너비", "宽度", "寬度"), GUILayout.Width(48f));
-            GUI.SetNextControlName("fbtWidth");
-            _fbtWidthInput = GUILayout.TextField(_fbtWidthInput, GUILayout.Width(64f));
-            GUILayout.Label(Loc.T("Height", "高さ", "높이", "高度", "高度"), GUILayout.Width(48f));
-            GUI.SetNextControlName("fbtFrameHeight");
-            _fbtHeightInput = GUILayout.TextField(_fbtHeightInput, GUILayout.Width(64f));
-            GUILayout.Label("FPS", GUILayout.Width(32f));
-            GUI.SetNextControlName("fbtFps");
-            _fbtFpsInput = GUILayout.TextField(_fbtFpsInput, GUILayout.Width(48f));
-            GUILayout.EndHorizontal();
-            CommitFbtInt("fbtWidth", _fbtWidthInput, 320, 1920, value => _settings.experimentalFbtWidth = value);
-            CommitFbtInt("fbtFrameHeight", _fbtHeightInput, 240, 1080, value => _settings.experimentalFbtHeight = value);
-            CommitFbtInt("fbtFps", _fbtFpsInput, 1, 60, value => _settings.experimentalFbtFps = value);
-
-            GUILayout.BeginHorizontal();
-            GUILayout.Label(Loc.T("Your height (m)", "身長（m）", "키 (m)", "身高（米）", "身高（公尺）"), GUILayout.Width(120f));
-            GUI.SetNextControlName("fbtUserHeight");
-            _fbtUserHeightInput = GUILayout.TextField(_fbtUserHeightInput, GUILayout.Width(64f));
-            GUILayout.EndHorizontal();
-            if (GUI.GetNameOfFocusedControl() != "fbtUserHeight"
-                && float.TryParse(_fbtUserHeightInput, System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.CurrentCulture, out float meters))
-            {
-                _settings.experimentalFbtUserHeight = Mathf.Clamp(meters, 0.5f, 2.5f);
-            }
-
-            if (GUILayout.Button(Loc.T("Calibrate", "キャリブレーション", "보정", "校准", "校正")))
-            {
-                if (_fbt != null && _fbt.CaptureCalibration())
-                {
-                    AppBootstrap.Save();
-                }
-            }
-
-            GuiControls.Hint(_settings.experimentalFbtCalibrated
-                ? Loc.T("Calibrated", "キャリブレーション済み", "보정됨", "已校准", "已校正")
-                : Loc.T("Not calibrated", "未キャリブレーション", "보정 안 됨", "未校准", "未校正"));
-            _settings.experimentalFbtStandWhenFeetHidden = GUILayout.Toggle(
-                _settings.experimentalFbtStandWhenFeetHidden,
-                Loc.T("Stand the legs when the feet are hidden", "足が見えないときは足を直立させる",
-                    "발이 보이지 않으면 다리를 곧게 세우기", "脚不可见时让腿保持直立", "腳不可見時讓腿保持直立"));
-            _settings.experimentalFbtOscEnabled = GUILayout.Toggle(
-                _settings.experimentalFbtOscEnabled,
-                Loc.T("Send 8 trackers to VRChat (OSC)", "VRChat へ 8 点を送る（OSC）",
-                    "VRChat에 8개 보내기 (OSC)", "向 VRChat 发送 8 个追踪器（OSC）", "向 VRChat 傳送 8 個追蹤器（OSC）"));
-            if (_settings.experimentalFbtEnabled && _settings.experimentalFbtOscEnabled)
-            {
-                GuiControls.Hint(Loc.T(
-                    "The local avatar is unloaded in OSC mode. The raw skeleton stays visible to save resources for VRChat.",
-                    "OSC モード中はローカルのアバターをアンロードし、VRChat に負荷を回すため生骨格を表示します。",
-                    "OSC 모드에서는 VRChat에 자원을 쓰도록 로컬 아바타를 언로드하고 원시 스켈레톤을 표시합니다.",
-                    "OSC 模式会卸载本地虚拟形象并显示原始骨架，把资源留给 VRChat。",
-                    "OSC 模式會卸載本機虛擬形象並顯示原始骨架，把資源留給 VRChat。"));
-            }
-            _settings.experimentalFbtOscHost = GUILayout.TextField(
-                string.IsNullOrEmpty(_settings.experimentalFbtOscHost) ? "127.0.0.1" : _settings.experimentalFbtOscHost);
-            _settings.experimentalFbtOscPort = GuiControls.PortField(
-                "OSC", ref _fbtOscPortInput, _settings.experimentalFbtOscPort,
-                AppSettings.MinTrackingPort, AppSettings.MaxTrackingPort);
-        }
-
-        private void DrawFbtBackend()
-        {
-            bool mediaPipe = _settings.experimentalFbtMediaPipe;
-            GuiControls.Hint(Loc.T("Pose model", "姿勢モデル", "자세 모델", "姿势模型", "姿勢模型"));
-            GUILayout.BeginHorizontal();
-            bool rtmwSelected = GUILayout.Toggle(
-                !mediaPipe,
-                Loc.T("RTMW3D-X", "RTMW3D-X", "RTMW3D-X", "RTMW3D-X", "RTMW3D-X"),
-                GUI.skin.button,
-                GUILayout.ExpandWidth(true));
-            bool mediaPipeSelected = GUILayout.Toggle(
-                mediaPipe,
-                Loc.T("MediaPipe (experimental)", "MediaPipe（実験）", "MediaPipe (실험)", "MediaPipe（实验）", "MediaPipe（實驗）"),
-                GUI.skin.button,
-                GUILayout.ExpandWidth(true));
-            GUILayout.EndHorizontal();
-            if (rtmwSelected && mediaPipe)
-            {
-                _settings.experimentalFbtMediaPipe = false;
-                AppBootstrap.Save();
-            }
-            else if (mediaPipeSelected && !mediaPipe)
-            {
-                _settings.experimentalFbtMediaPipe = true;
-                AppBootstrap.Save();
-            }
-
-            // ライセンス上の注意は、モデル選択のすぐ下へ小さく出す
-            if (!_settings.experimentalFbtMediaPipe)
-            {
-                GuiControls.Hint(Loc.T(
-                    "RTMW3D-X may be removed in the future because of license issues.",
-                    "RTMW3D-Xはライセンスの問題から将来的に削除される可能性があります",
-                    "RTMW3D-X는 라이선스 문제로 나중에 삭제될 수 있습니다.",
-                    "RTMW3D-X 可能因许可问题在将来被删除。",
-                    "RTMW3D-X 可能因授權問題在將來被刪除。"));
-            }
-        }
-
-        private void DrawFbtLicenses()
-        {
-            GuiControls.Hint(Loc.T(
-                "RTMW3D-X is Apache-2.0 from OpenMMLab. Training data such as COCO-WholeBody can have separate terms, including non-commercial notices. Open a name to read the source.",
-                "RTMW3D-X のコードと公開重みは OpenMMLab の Apache-2.0 です。学習データ（COCO-WholeBody など）には別の条件があり、非商用と書かれているものがあります。名前を押すと原文が開きます。",
-                "RTMW3D-X 코드와 공개 가중치는 OpenMMLab의 Apache-2.0입니다. 학습 데이터(COCO-WholeBody 등)에는 별도 조건이 있고 비상업으로 적힌 것도 있습니다. 이름을 누르면 원문이 열립니다.",
-                "RTMW3D-X 的代码和公开权重来自 OpenMMLab 的 Apache-2.0。训练数据（如 COCO-WholeBody）可能另有条款，并写明非商业使用。点击名称可打开原文。",
-                "RTMW3D-X 的程式與公開權重來自 OpenMMLab 的 Apache-2.0。訓練資料（如 COCO-WholeBody）可能另有條款，並寫明非商業使用。點名稱可開啟原文。"));
-            GUILayout.BeginHorizontal();
-            if (GUILayout.Button("RTMW3D / MMPose", GuiControls.Shrinkable))
-                Application.OpenURL("https://github.com/open-mmlab/mmpose/blob/main/LICENSE");
-            if (GUILayout.Button("COCO-WholeBody", GuiControls.Shrinkable))
-                Application.OpenURL("https://github.com/jin-s13/COCO-WholeBody");
-            if (GUILayout.Button("ONNX Runtime", GuiControls.Shrinkable))
-                Application.OpenURL("https://github.com/microsoft/onnxruntime/blob/main/LICENSE");
-            if (GUILayout.Button("MediaPipe", GuiControls.Shrinkable))
-                Application.OpenURL("https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE");
-            GUILayout.EndHorizontal();
-        }
-
-        private void DrawFbtComputeMode()
-        {
-            bool useGpu = _settings.experimentalFbtUseGpu;
-            GuiControls.Hint(Loc.T("Inference device", "推論デバイス", "추론 장치", "推理设备", "推論裝置"));
-            if (!_settings.experimentalFbtMediaPipe)
-            {
-                GuiControls.Hint(Loc.T(
-                    "RTMW3D-X can run on CPU, but it is slower. Use GPU when you can.",
-                    "RTMW3D-X は CPU でも動きますが遅くなります。使えるときは GPU を選んでください。",
-                    "RTMW3D-X는 CPU에서도 동작하지만 더 느립니다. 가능하면 GPU를 선택하세요.",
-                    "RTMW3D-X 可以在 CPU 上运行，但会更慢。能用 GPU 时请选择 GPU。",
-                    "RTMW3D-X 可以在 CPU 上執行，但會更慢。能用 GPU 時請選擇 GPU。"));
-            }
-            GUILayout.BeginHorizontal();
-            bool cpuSelected = GUILayout.Toggle(
-                !useGpu,
-                Loc.T("Run on CPU", "CPU で動かす", "CPU로 실행", "使用 CPU", "使用 CPU"),
-                GUI.skin.button,
-                GUILayout.ExpandWidth(true));
-            bool gpuSelected = GUILayout.Toggle(
-                useGpu,
-                Loc.T("Run on GPU", "GPU で動かす", "GPU로 실행", "使用 GPU", "使用 GPU"),
-                GUI.skin.button,
-                GUILayout.ExpandWidth(true));
-            GUILayout.EndHorizontal();
-
-            if (cpuSelected && useGpu)
-            {
-                _settings.experimentalFbtUseGpu = false;
-                AppBootstrap.Save();
-            }
-            else if (gpuSelected && !useGpu)
-            {
-                _settings.experimentalFbtUseGpu = true;
-                AppBootstrap.Save();
-            }
-        }
-
-        private void DrawFbtCamera()
-        {
-            // 同梱トラッカーがカメラを持っているあいだは一覧が空になる。離してから取る
-            bool cameraFree = !_process.IsRunning
-                && Time.unscaledTime >= TrackerProcess.CameraReleasedAt + TrackerProcess.CameraReleaseDelay;
-            bool waitForCamera = _settings.experimentalFbtEnabled && !cameraFree;
-            if (waitForCamera)
-            {
-                GuiControls.Hint(Loc.T(
-                    "The other tracker is releasing the camera. The list appears after that.",
-                    "もう一方のトラッキングがカメラを離しています。離してから一覧を出します。",
-                    "다른 트래킹이 카메라를 놓고 있습니다. 놓은 뒤에 목록이 나옵니다.",
-                    "另一边的追踪正在放开摄像头。放开后才会显示列表。",
-                    "另一邊的追蹤正在放開攝影機。放開後才會顯示清單。"));
-            }
-            else if (!_fbtCamerasRequested && !_process.IsListing && _process.Cameras.Count == 0)
-            {
-                _fbtCamerasRequested = true;
-                _process.RefreshDirectShowCameras();
-            }
-
-            IReadOnlyList<string> cameras = _process.Cameras;
-            int current = TrackerProcess.ResolveCameraIndex(
-                cameras, _settings.experimentalFbtCamera, _settings.experimentalFbtCameraIndex);
-            int selected = GuiControls.Selector(
-                Loc.T("Camera", "カメラ", "카메라", "相机", "相機"),
-                TrackerProcess.CameraDisplayNames(cameras), current, null);
-            if (selected != current && selected >= 0 && selected < cameras.Count
-                && !string.IsNullOrEmpty(cameras[selected]))
-            {
-                _settings.experimentalFbtCamera = cameras[selected];
-                _settings.experimentalFbtCameraIndex = selected;
-            }
-
-            if (TrackerProcess.IsLikelyUnusableCamera(_settings.experimentalFbtCamera))
-            {
-                GuiControls.Hint(Loc.T(
-                    "This looks like a virtual or infrared camera, so your face will not be detected. Select your webcam.",
-                    "仮想カメラまたは赤外線カメラのようです。顔が認識されないため、お使いの Web カメラを選んでください。",
-                    "가상 카메라 또는 적외선 카메라로 보입니다. 얼굴이 인식되지 않으므로 사용 중인 웹캠을 선택하세요.",
-                    "这似乎是虚拟摄像头或红外摄像头，无法识别面部。请选择您的网络摄像头。",
-                    "這似乎是虛擬攝影機或紅外線攝影機，無法辨識臉部。請選擇您的網路攝影機。"));
-            }
-
-            GUI.enabled = !_process.IsListing;
-            string refresh = _process.IsListing
-                ? Loc.T("Listing...", "取得中...", "가져오는 중...", "获取中...", "取得中...")
-                : Loc.T("Refresh cameras", "カメラ一覧を更新", "카메라 목록 새로 고침", "刷新相机列表", "重新整理相機清單");
-            if (GUILayout.Button(refresh, GuiControls.Shrinkable))
-            {
-                if (_settings.experimentalFbtEnabled && _process.IsRunning)
-                {
-                    _process.ReleaseCamera();
-                }
-
-                _fbtCamerasRequested = false;
-                if (!_settings.experimentalFbtEnabled || cameraFree)
-                {
-                    _fbtCamerasRequested = true;
-                    _process.RefreshDirectShowCameras();
-                }
-            }
-
-            GUI.enabled = true;
-        }
-
-        private static void CommitFbtInt(string control, string input, int min, int max, Action<int> apply)
-        {
-            // 入力中は起動し直さない。欄を離れたときだけ範囲へ収めて書く
-            if (GUI.GetNameOfFocusedControl() != control && int.TryParse(input, out int value))
-            {
-                apply(Mathf.Clamp(value, min, max));
-            }
         }
 
         private static string NamingLabel(PerfectSyncNaming naming)

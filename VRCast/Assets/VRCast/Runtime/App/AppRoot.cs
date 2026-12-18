@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using UnityEngine;
 using VRCast.Animations;
 using VRCast.Audio;
@@ -30,7 +29,6 @@ namespace VRCast.App
         private MicrophoneInput _microphone;
         private TrackingReceiver _tracker;
         private TrackingSkeletonView _skeleton;
-        private FbtSidecarProcess _fbt;
         private RenderingController _rendering;
         private string _initialAvatarPath;
 
@@ -38,7 +36,6 @@ namespace VRCast.App
         private string _cameraAvatarPath;
         private CameraPose _recordedPose;
         private AvatarLook _recordedLook;
-        private bool _rawFbtModeWasActive;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Create()
@@ -65,7 +62,6 @@ namespace VRCast.App
             // アバター管理
             _session = gameObject.AddComponent<AvatarSession>();
             _session.AvatarLoaded += OnAvatarLoaded;
-            _session.AvatarUnloaded += OnAvatarUnloaded;
 
             // カメラ操作（シーンにカメラが無ければ生成）
             UnityEngine.Camera mainCamera = UnityEngine.Camera.main;
@@ -120,11 +116,6 @@ namespace VRCast.App
             var trackerProcess = gameObject.AddComponent<TrackerProcess>();
             trackerProcess.Initialize(_settings);
 
-            // 実験的 FBT（既定 OFF。ON のあいだだけカメラとモデルを使う）
-            _fbt = gameObject.AddComponent<FbtSidecarProcess>();
-            _fbt.Initialize(_settings);
-            _skeleton.SetFbtSource(_fbt);
-
             // ウィンドウへのファイルのドロップ（読み込みは操作パネルが行う）
             var fileDrop = gameObject.AddComponent<FileDropReceiver>();
 
@@ -140,7 +131,7 @@ namespace VRCast.App
             _initialAvatarPath = ResolveInitialAvatarPath();
             gameObject.AddComponent<MainPanel>().Initialize(
                 _session, _orbit, _rendering, _microphone, _tracker, trackerProcess, _skeleton, virtualCamera, spout,
-                fileDrop, updates, remote, _settings, _initialAvatarPath, _fbt);
+                fileDrop, updates, remote, _settings, _initialAvatarPath);
         }
 
         private void LateUpdate()
@@ -169,53 +160,13 @@ namespace VRCast.App
             }
         }
 
-        private void Update()
-        {
-            if (_settings == null || _session == null)
-            {
-                return;
-            }
-
-            bool rawFbtMode = _settings.experimentalFbtEnabled && _settings.experimentalFbtOscEnabled;
-            if (rawFbtMode)
-            {
-                if (_session.Current != null)
-                {
-                    _settings.lastAvatarPath = _session.Current.SourcePath;
-                    _session.Unload();
-                    AppBootstrap.Save();
-                }
-
-                _rawFbtModeWasActive = true;
-                return;
-            }
-
-            if (_rawFbtModeWasActive)
-            {
-                _rawFbtModeWasActive = false;
-                string path = _settings.lastAvatarPath;
-                if (_session.Current == null && !_session.IsLoading && !string.IsNullOrWhiteSpace(path) && File.Exists(path))
-                {
-                    _session.Load(path);
-                }
-            }
-        }
-
         private void OnDestroy()
         {
             // イベント購読を解除
             if (_session != null)
             {
                 _session.AvatarLoaded -= OnAvatarLoaded;
-                _session.AvatarUnloaded -= OnAvatarUnloaded;
             }
-        }
-
-        private void OnAvatarUnloaded()
-        {
-            _cameraAvatarPath = null;
-            _skeleton?.SetAnchor(null, null);
-            _rendering?.SetAvatar(null);
         }
 
         private void LoadBlinkAnimation(BlinkController blink, string avatarPath)
@@ -285,18 +236,18 @@ namespace VRCast.App
             // 腕・指の向きの基準を記録するため待機ポーズ適用後に初期化
             avatar.Instance.AddComponent<HandTrackingDriver>().Initialize(avatar.Animator, _tracker, _settings);
 
+            // MediaPipe の脚（腰の向きと膝の曲げ）。待機ポーズ適用後の回転を基準にする
+            avatar.Instance.AddComponent<LegTrackingDriver>().Initialize(avatar.Animator, _tracker, _settings);
+
             // 外部アプリ（VMC）からの全身。T ポーズは Avatar の骨格情報から求め、腰の位置は待機ポーズ適用後の位置を基準にする
             var fullBody = avatar.Instance.AddComponent<FullBodyTrackingDriver>();
             fullBody.Initialize(avatar.Animator, _tracker, _settings);
 
-            // MediaPipe FBT は既存の VMC/補正処理と分けて独立してボーンへ反映する
-            avatar.Instance.AddComponent<MediaPipeFbtRetargeter>().Initialize(avatar.Animator, _fbt, _settings);
-
             // 待機モーション（呼吸・体の揺れ・頭のゆらぎ）。顔のトラッキング中は頭のゆらぎを止めて本人の動きに任せ、
-            // VMC の全身追従中と、実験的 FBT のあいだは全体を止める
+            // VMC の全身追従中と、MediaPipe の全身トラッキングが ON のあいだは全体を止める
             avatar.Instance.AddComponent<IdleMotionController>().Initialize(
                 avatar.Animator, _settings, () => face != null && face.IsTracking,
-                () => (fullBody != null && fullBody.IsTracking) || _settings.experimentalFbtEnabled);
+                () => (fullBody != null && fullBody.IsTracking) || LegTrackingDriver.BlocksOtherMotion(_settings));
 
             // 小物のアニメーション（小物の Animator と FX の初期状態の動き）。Constraint・揺れものは動いた後の姿勢に重ねる
             avatar.Instance.AddComponent<PropAnimationPlayer>().Initialize(root, _settings);

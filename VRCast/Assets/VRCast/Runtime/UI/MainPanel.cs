@@ -16,7 +16,7 @@ using VRCast.Tracking;
 namespace VRCast.UI
 {
     /// <summary>
-    /// IMGUI の操作パネル。左のタブ（はじめに / クイック設定 / サポート / アバター・オブジェクト・シェイプキー / 顔・表情・体・ポーズ・トラッキング・全身トラッキング /
+    /// IMGUI の操作パネル。左のタブ（はじめに / クイック設定 / サポート / アバター・オブジェクト・シェイプキー / 顔・表情・体・ポーズ・トラッキング /
     /// 表示・グラフィック・出力 / 操作・連携・パフォーマンス・設定・情報 / パーフェクトシンク化）で表示するセクションを切り替え、
     /// 内容は縦スクロールする（タブ列も収まらなければ縦スクロール）。下部にはリセットボタン・動作状況を常に表示する。
     /// 画面に収まる高さに制限し、Tab キーで表示切替（隠している間は背景も透過）。
@@ -61,8 +61,6 @@ namespace VRCast.UI
             Face,
             Body,
             Tracking,
-            FullBody,
-            AnimationGeneration,
             Display,
             Graphics,
             Output,
@@ -98,7 +96,6 @@ namespace VRCast.UI
         private PerfectSyncSection _perfectSyncSection;
         private PerfectSyncEditor _perfectSyncEditor;
         private TrackingSection _trackingSection;
-        private AnimationGenerationSection _animationGenerationSection;
         private DisplaySection _displaySection;
         private GraphicsSection _graphicsSection;
         private OutputSection _outputSection;
@@ -127,7 +124,6 @@ namespace VRCast.UI
         private IFaceTrackingProvider _tracker;
         private TrackerProcess _trackerProcess;
         private bool _suspendHeld;
-        private bool _fbtHeld;
         private bool _holdInputHeld;
 
         // モードを選ぶまではメイン画面にアバターを出さない
@@ -151,8 +147,7 @@ namespace VRCast.UI
             AvatarSession session, OrbitCameraController orbit, RenderingController rendering,
             MicrophoneInput microphone, IFaceTrackingProvider tracker, TrackerProcess trackerProcess,
             TrackingSkeletonView skeleton, VirtualCameraOutput virtualCamera, SpoutOutput spout,
-            FileDropReceiver fileDrop, UpdateChecker updates, RemoteControl remote, AppSettings settings, string initialPath,
-            FbtSidecarProcess fbt = null)
+            FileDropReceiver fileDrop, UpdateChecker updates, RemoteControl remote, AppSettings settings, string initialPath)
         {
             // 依存の受け取りと各タブの作成
             _session = session;
@@ -174,8 +169,7 @@ namespace VRCast.UI
             _shapeKeySection = new ShapeKeySection(session, settings);
             _perfectSyncEditor = new PerfectSyncEditor(session, orbit, settings);
             _perfectSyncSection = new PerfectSyncSection(session, _perfectSyncEditor);
-            _trackingSection = new TrackingSection(session, tracker, trackerProcess, skeleton, settings, fbt);
-            _animationGenerationSection = new AnimationGenerationSection(session, settings, fbt);
+            _trackingSection = new TrackingSection(session, tracker, trackerProcess, skeleton, settings);
             _quickSettingsSection = new QuickSettingsSection(
                 session, _avatarSection, _faceSection, _trackingSection, trackerProcess, rendering, virtualCamera,
                 spout, settings, OpenLink);
@@ -393,11 +387,10 @@ namespace VRCast.UI
             }
 
             bool suspend = !broadcasting || _settings.trackingAway;
-            // 実験的 FBT のあいだは腕と VMC の全身を止め、FBT を切ったときにその停止を戻す
-            bool fbt = _settings.experimentalFbtEnabled;
-            // 実験的 FBT のあいだは顔が無くても止めない（離席と配信外の停止はそのまま）
-            bool hold = _settings.ShouldSuspendTracking(broadcasting, HasFreshFace()) && !suspend && !fbt;
-            bool writeSuspend = suspend || _suspendHeld || fbt || _fbtHeld;
+            // 全身トラッキング中は顔が無くても止めない（離席と配信外の停止はそのまま）
+            bool hold = _settings.ShouldSuspendTracking(broadcasting, HasFreshFace()) && !suspend
+                && !LegTrackingDriver.BlocksOtherMotion(_settings);
+            bool writeSuspend = suspend || _suspendHeld;
             bool writeHold = hold || _holdInputHeld;
             if (!writeSuspend && !writeHold)
             {
@@ -416,39 +409,22 @@ namespace VRCast.UI
             {
                 FaceTrackingDriver face = instance.GetComponent<FaceTrackingDriver>();
                 HandTrackingDriver hands = instance.GetComponent<HandTrackingDriver>();
+                LegTrackingDriver legs = instance.GetComponent<LegTrackingDriver>();
                 FullBodyTrackingDriver body = instance.GetComponent<FullBodyTrackingDriver>();
                 if (writeSuspend)
                 {
-                    SetSuspended(face, hands, body, suspend);
-                    // 顔のまばたきは残し、体を書く側だけ実験的 FBT と重ならないように止める
-                    bool others = suspend || fbt;
-                    if (hands != null)
-                    {
-                        hands.Suspended = others;
-                    }
-
-                    if (body != null)
-                    {
-                        body.Suspended = others;
-                    }
-
-                    MediaPipeFbtRetargeter experimental = instance.GetComponent<MediaPipeFbtRetargeter>();
-                    if (experimental != null)
-                    {
-                        experimental.Suspended = suspend;
-                    }
+                    SetSuspended(face, hands, legs, body, suspend);
                 }
 
                 if (writeHold)
                 {
-                    SetHoldInput(face, hands, body, hold);
+                    SetHoldInput(face, hands, legs, body, hold);
                 }
             }
 
             if (writeSuspend)
             {
                 _suspendHeld = suspend;
-                _fbtHeld = fbt;
             }
 
             if (writeHold)
@@ -458,7 +434,8 @@ namespace VRCast.UI
         }
 
         private static void SetSuspended(
-            FaceTrackingDriver face, HandTrackingDriver hands, FullBodyTrackingDriver body, bool suspend)
+            FaceTrackingDriver face, HandTrackingDriver hands, LegTrackingDriver legs, FullBodyTrackingDriver body,
+            bool suspend)
         {
             if (face != null)
             {
@@ -470,6 +447,11 @@ namespace VRCast.UI
                 hands.Suspended = suspend;
             }
 
+            if (legs != null)
+            {
+                legs.Suspended = suspend;
+            }
+
             if (body != null)
             {
                 body.Suspended = suspend;
@@ -477,7 +459,8 @@ namespace VRCast.UI
         }
 
         private static void SetHoldInput(
-            FaceTrackingDriver face, HandTrackingDriver hands, FullBodyTrackingDriver body, bool hold)
+            FaceTrackingDriver face, HandTrackingDriver hands, LegTrackingDriver legs, FullBodyTrackingDriver body,
+            bool hold)
         {
             if (face != null)
             {
@@ -487,6 +470,11 @@ namespace VRCast.UI
             if (hands != null)
             {
                 hands.HoldInput = hold;
+            }
+
+            if (legs != null)
+            {
+                legs.HoldInput = hold;
             }
 
             if (body != null)
@@ -636,15 +624,14 @@ namespace VRCast.UI
             // 生成したテクスチャ・フォントを破棄し、Discord の情報の取得を止める
             _theme?.Destroy();
             _theme = null;
-            _animationGenerationSection?.Dispose();
             _mascot?.Dispose();
             _discordSection.Dispose();
         }
 
         private void FitToScreen(float screenWidth, float screenHeight)
         {
-            // 幅・高さは画面に収まる範囲（上限あり）、位置も画面内に収める
-            _windowRect.width = Mathf.Min(WindowWidth, Mathf.Max(1f, screenWidth - ScreenMargin * 2f));
+            // 高さは画面に収まる範囲（上限あり）、位置は画面内に収める
+            _windowRect.width = WindowWidth;
             _windowRect.height = Mathf.Clamp(screenHeight - ScreenMargin * 2f, MinWindowHeight, MaxWindowHeight);
             _windowRect.x = Mathf.Clamp(_windowRect.x, 0f, Mathf.Max(0f, screenWidth - _windowRect.width));
             _windowRect.y = Mathf.Clamp(_windowRect.y, 0f, Mathf.Max(0f, screenHeight - _windowRect.height));
@@ -913,12 +900,6 @@ namespace VRCast.UI
                 case Tab.Tracking:
                     _trackingSection.Draw();
                     break;
-                case Tab.FullBody:
-                    _trackingSection.DrawFullBody();
-                    break;
-                case Tab.AnimationGeneration:
-                    _animationGenerationSection.Draw();
-                    break;
                 case Tab.Display:
                     _displaySection.Draw();
                     break;
@@ -971,10 +952,6 @@ namespace VRCast.UI
                     return Loc.T("Body & pose", "体・ポーズ", "몸·포즈", "身体·姿势", "身體·姿勢");
                 case Tab.Tracking:
                     return Loc.T("Tracking", "トラッキング", "트래킹", "追踪", "追蹤");
-                case Tab.FullBody:
-                    return Loc.T("Full-body tracking", "全身トラッキング", "전신 트래킹", "全身追踪", "全身追蹤");
-                case Tab.AnimationGeneration:
-                    return Loc.T(".anim generation", ".anim生成", ".anim 생성", ".anim生成", ".anim生成");
                 case Tab.Display:
                     return Loc.T("Display", "表示", "표시", "显示", "顯示");
                 case Tab.Graphics:

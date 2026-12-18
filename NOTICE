@@ -56,25 +56,6 @@ MediaPipe Tracker (StreamingAssets/MediaPipeTracker/)
   are distributed under their own licenses, which are included in the
   tracker folder by PyInstaller.
 
-Full-body tracking models (not bundled)
-  Fetched onto the user's PC only when Download models is selected.
-  Scripts live in Tools/GemXSidecar and are copied to StreamingAssets/GemXSidecar/.
-
-  - RTMW3D-X ONNX (OpenMMLab MMPose)
-    Apache License 2.0 for the published model code and weights
-    https://github.com/open-mmlab/mmpose
-    Training datasets, including COCO-WholeBody, have their own terms.
-    COCO-WholeBody annotations are marked research / non-commercial by their authors.
-    https://github.com/jin-s13/COCO-WholeBody
-
-  - ONNX Runtime / ONNX Runtime DirectML
-    MIT License
-    https://github.com/microsoft/onnxruntime
-
-  - MediaPipe Pose Landmarker Heavy and Hand Landmarker
-    Apache License 2.0
-    https://github.com/google-ai-edge/mediapipe
-
 Unity Capture (StreamingAssets/UnityCapture/, Plugins/UnityCapturePlugin.dll)
   Fetched by Tools/UnityCapture/fetch.ps1. Virtual camera driver and sender.
   Copyright (c) 2018 Bernhard Schelling
