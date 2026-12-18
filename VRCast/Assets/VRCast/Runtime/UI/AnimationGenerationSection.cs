@@ -338,8 +338,11 @@ namespace VRCast.UI
             switch (error)
             {
                 case BodyAnimationError.TooLarge:
-                    return Loc.T("The .anim file is too large.", ".animが大きすぎます。", ".anim이 너무 큽니다.",
-                        ".anim 文件过大。", ".anim 檔案過大。");
+                    return Loc.T("The .anim file is too large (max about 2 GB).",
+                        ".animが大きすぎます（上限は約 2 GB）。",
+                        ".anim이 너무 큽니다(상한 약 2 GB).",
+                        ".anim 文件过大（上限约 2 GB）。",
+                        ".anim 檔案過大（上限約 2 GB）。");
                 case BodyAnimationError.NotText:
                     return Loc.T("Binary .anim files cannot be previewed. Use a text .anim.",
                         "バイナリ形式の.animはプレビューできません。テキスト形式を使ってください。",

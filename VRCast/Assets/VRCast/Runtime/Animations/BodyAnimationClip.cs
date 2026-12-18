@@ -29,8 +29,10 @@ namespace VRCast.Animations
     /// </summary>
     public sealed class BodyAnimationClip
     {
-        // 読み込むファイルの大きさの上限（バイト）。長い動画の書き出しでも足りるようまばたきより大きくする
-        public const long MaxFileBytes = 64 * 1024 * 1024;
+        // 読み込むファイルの大きさの上限（バイト）。
+        // 全身.anim はボーン×回転4成分×全フレームの YAML になり非常に大きくなる想定。
+        // File.ReadAllBytes が扱える上限（約 2 GiB）まで許可する
+        public const long MaxFileBytes = int.MaxValue;
 
         private const int BinaryProbeBytes = 8192;
         private const int TransformClassId = 4;
