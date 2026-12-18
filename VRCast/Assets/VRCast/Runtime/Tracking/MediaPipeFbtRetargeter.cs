@@ -9,12 +9,15 @@ namespace VRCast.Tracking
     /// MediaPipe landmark to Humanoid retargeting, kept separate from the legacy VMC/quaternion path.
     /// Every segment is solved from its own direction in avatar-root space. MediaPipe shoulder yaw
     /// is applied to the torso chain so turns propagate through the chest and head.
+    /// Root translation is foot-anchored (pose_world is hip-centered and has no room motion): the
+    /// support foot stays planted and the hips follow relative to it, advancing the plant on steps.
+    /// Between inference frames, rotations and hips are interpolated by arrival time.
     /// </summary>
     [DefaultExecutionOrder(-87)]
     public sealed class MediaPipeFbtRetargeter : MonoBehaviour
     {
-        private const float FilterCutoff = 2.5f;
-        private const float FilterBeta = 0.025f;
+        private const float FilterCutoff = 3.5f;
+        private const float FilterBeta = 0.04f;
         private const float FadeSeconds = 0.2f;
 
         private static readonly Segment[] Segments =
@@ -38,6 +41,7 @@ namespace VRCast.Tracking
         };
 
         private readonly FbtRotationSmoother[] _filters = new FbtRotationSmoother[HumanoidPoseFrame.BoneCount];
+        private readonly FbtVectorSmoother _hipFilter = new FbtVectorSmoother();
         private FbtSidecarProcess _source;
         private AppSettings _settings;
         private Transform _root;
@@ -45,14 +49,30 @@ namespace VRCast.Tracking
         private int[] _order;
         private Quaternion[] _restRootRotations;
         private Vector3[] _restDirections;
-        private Quaternion[] _targetRootRotations;
-        private bool[] _drive;
+        private Quaternion[] _prevRotations;
+        private Quaternion[] _currRotations;
+        private Quaternion[] _displayRotations;
+        private bool[] _prevDrive;
+        private bool[] _currDrive;
+        private bool[] _displayDrive;
         private Quaternion[] _baseRotations;
         private Quaternion[] _writtenRotations;
         private Vector3 _baseHipsPosition;
         private Vector3 _writtenHipsPosition;
-        private Vector3 _targetHipOffset;
-        private bool _hasHipOffset;
+        private Vector3 _restHipsRoot;
+        private Vector3 _restLeftFootRoot;
+        private Vector3 _restRightFootRoot;
+        private Vector3 _prevHipOffset;
+        private Vector3 _currHipOffset;
+        private Vector3 _displayHipOffset;
+        private bool _prevHasHip;
+        private bool _currHasHip;
+        private bool _displayHasHip;
+        private bool _hasPrevSample;
+        private bool _hasCurrSample;
+        private float _prevArrival;
+        private float _currArrival;
+        private MediaPipeFbtLocomotion.PlantState _plant;
         private Quaternion _bodyYaw = Quaternion.identity;
         private int _lastFrame = -1;
         private bool _applied;
@@ -75,8 +95,12 @@ namespace VRCast.Tracking
             _bones = new Transform[count];
             _restRootRotations = new Quaternion[count];
             _restDirections = new Vector3[count];
-            _targetRootRotations = new Quaternion[count];
-            _drive = new bool[count];
+            _prevRotations = new Quaternion[count];
+            _currRotations = new Quaternion[count];
+            _displayRotations = new Quaternion[count];
+            _prevDrive = new bool[count];
+            _currDrive = new bool[count];
+            _displayDrive = new bool[count];
             _baseRotations = new Quaternion[count];
             _writtenRotations = new Quaternion[count];
             for (int i = 0; i < count; i++)
@@ -100,11 +124,20 @@ namespace VRCast.Tracking
                 }
             }
 
-            if (_bones[(int)HumanBodyBones.Hips] == null)
+            Transform hips = _bones[(int)HumanBodyBones.Hips];
+            if (hips == null)
             {
                 VRCastLog.Warning("Fbt", "MediaPipe retargeting requires a Humanoid avatar with Hips");
                 _bones = null;
+                return;
             }
+
+            // 読込時の腰・足（アバタールート基準）を接地点の基準にする
+            _restHipsRoot = _root.InverseTransformPoint(hips.position);
+            Transform leftFoot = _bones[(int)HumanBodyBones.LeftFoot];
+            Transform rightFoot = _bones[(int)HumanBodyBones.RightFoot];
+            _restLeftFootRoot = leftFoot != null ? _root.InverseTransformPoint(leftFoot.position) : _restHipsRoot;
+            _restRightFootRoot = rightFoot != null ? _root.InverseTransformPoint(rightFoot.position) : _restHipsRoot;
         }
 
         private void Update()
@@ -145,24 +178,120 @@ namespace VRCast.Tracking
             if (!allowed)
             {
                 _lastFrame = -1;
+                ClearSamples();
             }
             else if (received && frame.FrameId != _lastFrame)
             {
                 _lastFrame = frame.FrameId;
-                UpdateTargets(frame);
+                PushSample(frame);
             }
 
-            bool bodyTracked = received && _drive[(int)HumanBodyBones.Hips];
+            bool bodyTracked = received && _hasCurrSample && _currDrive[(int)HumanBodyBones.Hips];
             _weight = Mathf.MoveTowards(_weight, bodyTracked ? 1f : 0f, Time.deltaTime / FadeSeconds);
             if (_weight <= 0f)
             {
+                if (!bodyTracked)
+                {
+                    ClearSamples();
+                }
                 return;
             }
+
+            BlendSamples();
             Apply();
         }
 
-        private void UpdateTargets(FbtFrame frame)
+        private void PushSample(FbtFrame frame)
         {
+            // 直前サンプルを 1 つ遅らせて残し、到着時刻で補間する
+            if (_hasCurrSample)
+            {
+                CopySample(_currRotations, _currDrive, _currHipOffset, _currHasHip, _currArrival,
+                    _prevRotations, _prevDrive, ref _prevHipOffset, ref _prevHasHip, ref _prevArrival);
+                _hasPrevSample = true;
+            }
+
+            Array.Clear(_currDrive, 0, _currDrive.Length);
+            SolvePose(frame, _currRotations, _currDrive, out _currHipOffset, out _currHasHip);
+            _currArrival = Time.time;
+            _hasCurrSample = true;
+        }
+
+        private void ClearSamples()
+        {
+            _hasPrevSample = false;
+            _hasCurrSample = false;
+            _prevHasHip = false;
+            _currHasHip = false;
+            MediaPipeFbtLocomotion.Reset(ref _plant);
+            _hipFilter.Reset();
+            for (int i = 0; i < _filters.Length; i++)
+            {
+                _filters[i].Reset();
+            }
+        }
+
+        private void BlendSamples()
+        {
+            if (!_hasCurrSample)
+            {
+                return;
+            }
+
+            float alpha = 1f;
+            if (_hasPrevSample)
+            {
+                float span = _currArrival - _prevArrival;
+                alpha = span > 1e-4f
+                    ? Mathf.Clamp01((Time.time - _prevArrival) / span)
+                    : 1f;
+            }
+
+            for (int i = 0; i < _displayRotations.Length; i++)
+            {
+                bool prev = _hasPrevSample && _prevDrive[i];
+                bool curr = _currDrive[i];
+                _displayDrive[i] = prev || curr;
+                if (prev && curr)
+                {
+                    _displayRotations[i] = Quaternion.Slerp(_prevRotations[i], _currRotations[i], alpha);
+                }
+                else if (curr)
+                {
+                    _displayRotations[i] = _currRotations[i];
+                }
+                else if (prev)
+                {
+                    _displayRotations[i] = _prevRotations[i];
+                }
+            }
+
+            if (_hasPrevSample && _prevHasHip && _currHasHip)
+            {
+                _displayHipOffset = Vector3.Lerp(_prevHipOffset, _currHipOffset, alpha);
+                _displayHasHip = true;
+            }
+            else if (_currHasHip)
+            {
+                _displayHipOffset = _currHipOffset;
+                _displayHasHip = true;
+            }
+            else if (_hasPrevSample && _prevHasHip)
+            {
+                _displayHipOffset = _prevHipOffset;
+                _displayHasHip = true;
+            }
+            else
+            {
+                _displayHasHip = false;
+            }
+        }
+
+        private void SolvePose(FbtFrame frame, Quaternion[] targetRotations, bool[] drive,
+            out Vector3 hipOffset, out bool hasHipOffset)
+        {
+            hipOffset = Vector3.zero;
+            hasHipOffset = false;
             var points = new Dictionary<string, Vector3>(frame.Joints.Length);
             var pixels = new Dictionary<string, Vector2>(frame.Joints.Length);
             foreach (FbtJoint joint in frame.Joints)
@@ -174,7 +303,6 @@ namespace VRCast.Tracking
                 }
             }
 
-            Array.Clear(_drive, 0, _drive.Length);
             _bodyYaw = Quaternion.identity;
             if (points.TryGetValue("left_shoulder", out Vector3 leftShoulder)
                 && points.TryGetValue("right_shoulder", out Vector3 rightShoulder))
@@ -220,7 +348,6 @@ namespace VRCast.Tracking
                 if (bodyPixelHeight > 8f && pixels.TryGetValue(segment.Start, out Vector2 startPixel)
                     && pixels.TryGetValue(segment.End, out Vector2 endPixel))
                 {
-                    // Match the camera projection first, with MediaPipe world depth supplying the third axis.
                     float metresPerPixel = _settings.experimentalFbtUserHeight / bodyPixelHeight;
                     targetDirection = new Vector3(
                         -(endPixel.x - startPixel.x) * metresPerPixel,
@@ -229,37 +356,42 @@ namespace VRCast.Tracking
                 }
                 else
                 {
-                    // MediaPipe world Z is negative toward camera; Unity avatar forward is +Z.
                     targetDirection = new Vector3(-sourceDirection.x, sourceDirection.y, -sourceDirection.z).normalized;
                 }
 
                 Quaternion swing = Quaternion.FromToRotation(restDirection, targetDirection);
                 Quaternion torsoYaw = IsTorsoBone(segment.Bone) ? _bodyYaw : Quaternion.identity;
-                _targetRootRotations[bone] = torsoYaw * swing * _restRootRotations[bone];
-                _drive[bone] = true;
+                targetRotations[bone] = torsoYaw * swing * _restRootRotations[bone];
+                drive[bone] = true;
             }
 
-            _hasHipOffset = false;
-            if (bodyPixelHeight > 8f && frame.InputWidth > 0 && frame.InputHeight > 0
-                && pixels.TryGetValue("hips", out Vector2 hipPixel))
+            if (bodyPixelHeight <= 8f || !pixels.TryGetValue("hips", out Vector2 hipPixel)
+                || !points.TryGetValue("hips", out Vector3 hipWorld))
             {
-                // Pose-world coordinates are centered on the hips, so they cannot
-                // carry root translation. Use the raw camera-space hip landmark
-                // and scale it from this frame's body without a neutral calibration.
-                float metresPerPixel = _settings.experimentalFbtUserHeight / bodyPixelHeight;
-                float avatarHipHeight = _root.InverseTransformPoint(
-                    _bones[(int)HumanBodyBones.Hips].position).y;
-                bool hasFeet = hasBodyLeftFoot || hasBodyRightFoot;
-                if (hasFeet)
-                {
-                    float footY = hasBodyLeftFoot && hasBodyRightFoot
-                        ? (bodyLeftFoot.y + bodyRightFoot.y) * 0.5f
-                        : hasBodyLeftFoot ? bodyLeftFoot.y : bodyRightFoot.y;
-                    float rawHipHeight = Mathf.Abs(footY - hipPixel.y) * metresPerPixel;
-                    _targetHipOffset = new Vector3(0f, rawHipHeight - avatarHipHeight, 0f);
-                    _hasHipOffset = true;
-                }
+                return;
             }
+
+            float mpp = _settings.experimentalFbtUserHeight / bodyPixelHeight;
+            int support = MediaPipeFbtLocomotion.ChooseSupport(hasBodyLeftFoot, bodyLeftFoot, hasBodyRightFoot,
+                bodyRightFoot, _plant.HasPlant ? _plant.Side : MediaPipeFbtLocomotion.SideNone);
+            if (support == MediaPipeFbtLocomotion.SideNone)
+            {
+                return;
+            }
+
+            string footRole = support == MediaPipeFbtLocomotion.SideLeft ? "left_foot" : "right_foot";
+            Vector2 footPixel = support == MediaPipeFbtLocomotion.SideLeft ? bodyLeftFoot : bodyRightFoot;
+            if (!points.TryGetValue(footRole, out Vector3 footWorld))
+            {
+                return;
+            }
+
+            Vector3 footFromHip = MediaPipeFbtLocomotion.FootFromHip(hipPixel, footPixel, hipWorld, footWorld, mpp);
+            Vector3 restFoot = support == MediaPipeFbtLocomotion.SideLeft ? _restLeftFootRoot : _restRightFootRoot;
+            Vector3 hipsRoot = MediaPipeFbtLocomotion.ResolveHips(ref _plant, support, footFromHip, restFoot,
+                _restHipsRoot);
+            hipOffset = hipsRoot - _restHipsRoot;
+            hasHipOffset = true;
         }
 
         private void Apply()
@@ -267,12 +399,12 @@ namespace VRCast.Tracking
             foreach (int bone in _order)
             {
                 Transform targetBone = _bones[bone];
-                if (targetBone == null || !_drive[bone])
+                if (targetBone == null || !_displayDrive[bone])
                 {
                     continue;
                 }
 
-                Quaternion filtered = _filters[bone].Filter(_targetRootRotations[bone], Time.deltaTime,
+                Quaternion filtered = _filters[bone].Filter(_displayRotations[bone], Time.deltaTime,
                     FilterCutoff, FilterBeta);
                 Quaternion targetWorld = _root.rotation * Quaternion.Slerp(
                     _restRootRotations[bone], filtered, _weight);
@@ -285,12 +417,13 @@ namespace VRCast.Tracking
 
             Transform hips = _bones[(int)HumanBodyBones.Hips];
             _baseHipsPosition = hips.localPosition;
-            if (_hasHipOffset)
+            if (_displayHasHip)
             {
-                Vector3 worldOffset = _root.TransformVector(_targetHipOffset);
+                Vector3 smoothed = _hipFilter.Filter(_displayHipOffset, Time.deltaTime, FilterCutoff, FilterBeta);
+                Vector3 worldOffset = _root.TransformVector(smoothed);
                 hips.localPosition += hips.parent != null
                     ? hips.parent.InverseTransformVector(worldOffset) * _weight
-                    : _targetHipOffset * _weight;
+                    : smoothed * _weight;
                 _writtenHipsPosition = hips.localPosition;
             }
             else
@@ -298,6 +431,17 @@ namespace VRCast.Tracking
                 _writtenHipsPosition = _baseHipsPosition;
             }
             _applied = true;
+        }
+
+        private static void CopySample(Quaternion[] srcRot, bool[] srcDrive, Vector3 srcHip, bool srcHasHip,
+            float srcArrival, Quaternion[] dstRot, bool[] dstDrive, ref Vector3 dstHip, ref bool dstHasHip,
+            ref float dstArrival)
+        {
+            Array.Copy(srcRot, dstRot, srcRot.Length);
+            Array.Copy(srcDrive, dstDrive, srcDrive.Length);
+            dstHip = srcHip;
+            dstHasHip = srcHasHip;
+            dstArrival = srcArrival;
         }
 
         private static int[] CreateOrder(Transform[] bones, Transform root)
