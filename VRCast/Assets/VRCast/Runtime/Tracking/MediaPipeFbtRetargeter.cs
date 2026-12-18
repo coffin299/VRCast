@@ -7,8 +7,8 @@ namespace VRCast.Tracking
 {
     /// <summary>
     /// MediaPipe landmark to Humanoid retargeting, kept separate from the legacy VMC/quaternion path.
-    /// Every segment is solved from its own direction in avatar-root space; no legacy yaw, mirror,
-    /// leg-pole, or skeleton-wide correction is applied.
+    /// Every segment is solved from its own direction in avatar-root space. MediaPipe shoulder yaw
+    /// is applied to the torso chain so turns propagate through the chest and head.
     /// </summary>
     [DefaultExecutionOrder(-87)]
     public sealed class MediaPipeFbtRetargeter : MonoBehaviour
@@ -236,8 +236,8 @@ namespace VRCast.Tracking
                 }
 
                 Quaternion swing = Quaternion.FromToRotation(restDirection, targetDirection);
-                _targetRootRotations[bone] = (segment.Bone == HumanBodyBones.Hips ? _bodyYaw : Quaternion.identity)
-                    * swing * _restRootRotations[bone];
+                Quaternion torsoYaw = IsTorsoBone(segment.Bone) ? _bodyYaw : Quaternion.identity;
+                _targetRootRotations[bone] = torsoYaw * swing * _restRootRotations[bone];
                 _drive[bone] = true;
             }
 
@@ -321,6 +321,12 @@ namespace VRCast.Tracking
             }
             order.Sort((a, b) => depths[a] != depths[b] ? depths[a].CompareTo(depths[b]) : a.CompareTo(b));
             return order.ToArray();
+        }
+
+        private static bool IsTorsoBone(HumanBodyBones bone)
+        {
+            return bone == HumanBodyBones.Hips || bone == HumanBodyBones.Spine
+                || bone == HumanBodyBones.Chest || bone == HumanBodyBones.UpperChest;
         }
 
         private readonly struct Segment
