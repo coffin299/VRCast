@@ -247,7 +247,6 @@ namespace VRCast.Tracking
                 // carry root translation. Use the raw camera-space hip landmark
                 // and scale it from this frame's body without a neutral calibration.
                 float metresPerPixel = _settings.experimentalFbtUserHeight / bodyPixelHeight;
-                Vector2 frameCenter = new Vector2(frame.InputWidth * 0.5f, frame.InputHeight * 0.5f);
                 float avatarHipHeight = _root.InverseTransformPoint(
                     _bones[(int)HumanBodyBones.Hips].position).y;
                 bool hasFeet = hasBodyLeftFoot || hasBodyRightFoot;
@@ -257,8 +256,7 @@ namespace VRCast.Tracking
                         ? (bodyLeftFoot.y + bodyRightFoot.y) * 0.5f
                         : hasBodyLeftFoot ? bodyLeftFoot.y : bodyRightFoot.y;
                     float rawHipHeight = Mathf.Abs(footY - hipPixel.y) * metresPerPixel;
-                    float horizontalOffset = -(hipPixel.x - frameCenter.x) * metresPerPixel;
-                    _targetHipOffset = new Vector3(horizontalOffset, rawHipHeight - avatarHipHeight, 0f);
+                    _targetHipOffset = new Vector3(0f, rawHipHeight - avatarHipHeight, 0f);
                     _hasHipOffset = true;
                 }
             }
