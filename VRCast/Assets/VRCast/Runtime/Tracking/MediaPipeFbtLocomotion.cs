@@ -61,6 +61,77 @@ namespace VRCast.Tracking
         }
 
         /// <summary>
+        /// 足が腰より下にあり、脚の長さが胴に対して足りていれば、支持足として使える。
+        /// </summary>
+        public static bool FeetUsable(bool hasHip, Vector2 hipPixel, bool hasHead, Vector2 headPixel,
+            bool hasLeft, Vector2 leftPixel, bool hasRight, Vector2 rightPixel, int inputHeight)
+        {
+            if (!hasLeft && !hasRight)
+            {
+                return false;
+            }
+
+            float footY = hasLeft && hasRight ? (leftPixel.y + rightPixel.y) * 0.5f
+                : hasLeft ? leftPixel.y : rightPixel.y;
+            // 画面の下へ大きく外れた足は、全身が映っていないときの推定とみなす
+            if (inputHeight > 0 && footY > inputHeight + 12f)
+            {
+                return false;
+            }
+
+            if (hasHip && footY < hipPixel.y + 8f)
+            {
+                return false;
+            }
+
+            if (hasHip && hasHead)
+            {
+                float torso = Mathf.Abs(hipPixel.y - headPixel.y);
+                if (torso > 8f && footY - hipPixel.y < torso * 0.35f)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// 頭から足、足が使えないときは頭から腰の倍で、体の画像上の高さを返す。
+        /// </summary>
+        public static float EstimateBodyPixelHeight(bool hasHead, Vector2 headPixel, bool hasHip, Vector2 hipPixel,
+            bool hasLeft, Vector2 leftPixel, bool hasRight, Vector2 rightPixel, int inputHeight)
+        {
+            if (hasHead && FeetUsable(hasHip, hipPixel, hasHead, headPixel, hasLeft, leftPixel, hasRight, rightPixel,
+                    inputHeight))
+            {
+                float footY = hasLeft && hasRight ? (leftPixel.y + rightPixel.y) * 0.5f
+                    : hasLeft ? leftPixel.y : rightPixel.y;
+                return Mathf.Abs(footY - headPixel.y);
+            }
+
+            if (hasHead && hasHip)
+            {
+                return Mathf.Abs(hipPixel.y - headPixel.y) * 2f;
+            }
+
+            return 0f;
+        }
+
+        /// <summary>
+        /// 足が使えないとき、最初の腰画素からの移動をルート移動にする。
+        /// </summary>
+        public static Vector3 HipPixelOffset(Vector2 hipPixel, Vector2 anchorPixel, float hipZ, float anchorZ,
+            float metresPerPixel)
+        {
+            Vector3 offset = new Vector3(
+                -(hipPixel.x - anchorPixel.x) * metresPerPixel,
+                -(hipPixel.y - anchorPixel.y) * metresPerPixel,
+                hipZ - anchorZ);
+            return Vector3.ClampMagnitude(offset, MaxTravel);
+        }
+
+        /// <summary>
         /// 支持足の接地点を更新し、腰のルート位置を返す。
         /// </summary>
         public static Vector3 ResolveHips(ref PlantState plant, int support, Vector3 footFromHip,

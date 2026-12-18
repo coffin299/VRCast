@@ -1757,6 +1757,12 @@ namespace VRCast.UI
                 "기본은 꺼짐. 웹캠 1대로 몸과 손가락을 움직입니다. 기본 모델은 RTMW3D-X이고 MediaPipe는 실험용입니다. 모델은 앱에 넣지 않고 따로 받습니다. 트래킹 탭의 방식과는 동시에 움직이지 않습니다.",
                 "默认关闭。一台网络摄像头驱动身体和手指。主模型是 RTMW3D-X，MediaPipe 作为实验选项保留。模型不随应用附带，需另行下载。不能与追踪标签页的方式同时使用。",
                 "預設關閉。一台網路攝影機驅動身體和手指。主模型是 RTMW3D-X，MediaPipe 作為實驗選項保留。模型不隨應用附帶，需另行下載。不能與追蹤分頁的方式同時使用。"));
+            GuiControls.Hint(Loc.T(
+                "Keep your whole body in the camera view.",
+                "カメラに全身が映るようにしてください",
+                "카메라에 전신이 나오게 해 주세요.",
+                "请让全身出现在摄像头画面中。",
+                "請讓全身出現在攝影機畫面中。"));
             bool fullBody = _settings.experimentalFbtEnabled;
             bool nextFullBody = GUILayout.Toggle(
                 fullBody,
@@ -1903,6 +1909,17 @@ namespace VRCast.UI
             {
                 _settings.experimentalFbtMediaPipe = true;
                 AppBootstrap.Save();
+            }
+
+            // ライセンス上の注意は、モデル選択のすぐ下へ小さく出す
+            if (!_settings.experimentalFbtMediaPipe)
+            {
+                GuiControls.Hint(Loc.T(
+                    "RTMW3D-X may be removed in the future because of license issues.",
+                    "RTMW3D-Xはライセンスの問題から将来的に削除される可能性があります",
+                    "RTMW3D-X는 라이선스 문제로 나중에 삭제될 수 있습니다.",
+                    "RTMW3D-X 可能因许可问题在将来被删除。",
+                    "RTMW3D-X 可能因授權問題在將來被刪除。"));
             }
         }
 

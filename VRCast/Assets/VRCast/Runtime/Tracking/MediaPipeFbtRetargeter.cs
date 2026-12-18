@@ -70,6 +70,9 @@ namespace VRCast.Tracking
         private float _prevArrival;
         private float _currArrival;
         private MediaPipeFbtLocomotion.PlantState _plant;
+        private Vector2 _hipPixelAnchor;
+        private float _hipZAnchor;
+        private bool _hasHipPixelAnchor;
         private Quaternion _bodyYaw = Quaternion.identity;
         private int _lastFrame = -1;
         private bool _applied;
@@ -221,6 +224,7 @@ namespace VRCast.Tracking
             _prevHasHip = false;
             _currHasHip = false;
             MediaPipeFbtLocomotion.Reset(ref _plant);
+            _hasHipPixelAnchor = false;
             _hipFilter.Reset();
             for (int i = 0; i < _filters.Length; i++)
             {
@@ -313,17 +317,15 @@ namespace VRCast.Tracking
                 }
             }
 
-            float bodyPixelHeight = 0f;
             bool hasBodyHead = pixels.TryGetValue("head", out Vector2 bodyHead);
+            bool hasBodyHip = pixels.TryGetValue("hips", out Vector2 bodyHip);
             bool hasBodyLeftFoot = pixels.TryGetValue("left_foot", out Vector2 bodyLeftFoot);
             bool hasBodyRightFoot = pixels.TryGetValue("right_foot", out Vector2 bodyRightFoot);
-            if (hasBodyHead && (hasBodyLeftFoot || hasBodyRightFoot))
-            {
-                float footY = hasBodyLeftFoot && hasBodyRightFoot
-                    ? (bodyLeftFoot.y + bodyRightFoot.y) * 0.5f
-                    : hasBodyLeftFoot ? bodyLeftFoot.y : bodyRightFoot.y;
-                bodyPixelHeight = Mathf.Abs(footY - bodyHead.y);
-            }
+            bool feetUsable = MediaPipeFbtLocomotion.FeetUsable(hasBodyHip, bodyHip, hasBodyHead, bodyHead,
+                hasBodyLeftFoot, bodyLeftFoot, hasBodyRightFoot, bodyRightFoot, frame.InputHeight);
+            float bodyPixelHeight = MediaPipeFbtLocomotion.EstimateBodyPixelHeight(
+                hasBodyHead, bodyHead, hasBodyHip, bodyHip, hasBodyLeftFoot, bodyLeftFoot, hasBodyRightFoot,
+                bodyRightFoot, frame.InputHeight);
 
             foreach (Segment segment in Segments)
             {
@@ -362,32 +364,46 @@ namespace VRCast.Tracking
                 drive[bone] = true;
             }
 
-            if (bodyPixelHeight <= 8f || !pixels.TryGetValue("hips", out Vector2 hipPixel)
+            if (bodyPixelHeight <= 8f || !hasBodyHip
                 || !points.TryGetValue("hips", out Vector3 hipWorld))
             {
                 return;
             }
 
             float mpp = _settings.experimentalFbtUserHeight / bodyPixelHeight;
-            int support = MediaPipeFbtLocomotion.ChooseSupport(hasBodyLeftFoot, bodyLeftFoot, hasBodyRightFoot,
-                bodyRightFoot, _plant.HasPlant ? _plant.Side : MediaPipeFbtLocomotion.SideNone);
-            if (support == MediaPipeFbtLocomotion.SideNone)
+            if (feetUsable)
             {
-                return;
+                int support = MediaPipeFbtLocomotion.ChooseSupport(hasBodyLeftFoot, bodyLeftFoot, hasBodyRightFoot,
+                    bodyRightFoot, _plant.HasPlant ? _plant.Side : MediaPipeFbtLocomotion.SideNone);
+                if (support != MediaPipeFbtLocomotion.SideNone)
+                {
+                    string footRole = support == MediaPipeFbtLocomotion.SideLeft ? "left_foot" : "right_foot";
+                    Vector2 footPixel = support == MediaPipeFbtLocomotion.SideLeft ? bodyLeftFoot : bodyRightFoot;
+                    if (points.TryGetValue(footRole, out Vector3 footWorld))
+                    {
+                        Vector3 footFromHip = MediaPipeFbtLocomotion.FootFromHip(bodyHip, footPixel, hipWorld,
+                            footWorld, mpp);
+                        Vector3 restFoot = support == MediaPipeFbtLocomotion.SideLeft
+                            ? _restLeftFootRoot : _restRightFootRoot;
+                        Vector3 hipsRoot = MediaPipeFbtLocomotion.ResolveHips(ref _plant, support, footFromHip,
+                            restFoot, _restHipsRoot);
+                        hipOffset = hipsRoot - _restHipsRoot;
+                        hasHipOffset = true;
+                        return;
+                    }
+                }
             }
 
-            string footRole = support == MediaPipeFbtLocomotion.SideLeft ? "left_foot" : "right_foot";
-            Vector2 footPixel = support == MediaPipeFbtLocomotion.SideLeft ? bodyLeftFoot : bodyRightFoot;
-            if (!points.TryGetValue(footRole, out Vector3 footWorld))
+            // 足が画面外のときは、腰の画像位置の移動で平行移動する
+            MediaPipeFbtLocomotion.Reset(ref _plant);
+            if (!_hasHipPixelAnchor)
             {
-                return;
+                _hipPixelAnchor = bodyHip;
+                _hipZAnchor = hipWorld.z;
+                _hasHipPixelAnchor = true;
             }
 
-            Vector3 footFromHip = MediaPipeFbtLocomotion.FootFromHip(hipPixel, footPixel, hipWorld, footWorld, mpp);
-            Vector3 restFoot = support == MediaPipeFbtLocomotion.SideLeft ? _restLeftFootRoot : _restRightFootRoot;
-            Vector3 hipsRoot = MediaPipeFbtLocomotion.ResolveHips(ref _plant, support, footFromHip, restFoot,
-                _restHipsRoot);
-            hipOffset = hipsRoot - _restHipsRoot;
+            hipOffset = MediaPipeFbtLocomotion.HipPixelOffset(bodyHip, _hipPixelAnchor, hipWorld.z, _hipZAnchor, mpp);
             hasHipOffset = true;
         }
 

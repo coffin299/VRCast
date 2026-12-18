@@ -175,6 +175,15 @@ namespace VRCast.Tracking
             float body = hasHead && (hasLeftFoot || hasRightFoot)
                 ? Mathf.Abs(footPixelY - headPixelY)
                 : 0f;
+            if (body <= 8f)
+            {
+                // 足が無くても、頭と腰が取れていれば身長合わせ用の画像高さを残す
+                body = MediaPipeFbtLocomotion.EstimateBodyPixelHeight(
+                    hasHead, new Vector2(0f, headPixelY), hasHip, hipPixel,
+                    hasLeftFoot, new Vector2(0f, leftFootPixelY), hasRightFoot, new Vector2(0f, rightFootPixelY),
+                    frame.InputHeight);
+            }
+
             _settings.experimentalFbtCalibrationBodyPixels = body;
             float spatialBody = hasHead ? Mathf.Abs(head.y - hip.y) : 0f;
             _settings.experimentalFbtScale = spatialBody > 0.2f

@@ -9,62 +9,32 @@ Newest first. Each version is written in Japanese, then English.
 [日本語]
 - 全身トラッキングの本命を RTMW3D-X にした（モデルはアプリに含めず別途取得。CPU でも動かせる。MediaPipe は実験用に残した）
 - RTMW3D-X と学習データのライセンスを、全身トラッキング画面で確認できるようにした
-- 実験的な全身トラッキングで、支持足を原点にして歩けるようにした（腰中心のままでは横移動できなかった）
-- 実験的な全身トラッキングで、推論フレームのあいだを補間して動きがなめらかになるようにした
+- 全身トラッキング画面に、RTMW3D-X はライセンスの問題から将来的に削除される可能性がある旨を小さく表示するようにした
+- 全身トラッキング画面に、カメラに全身が映るようにする案内を追加
+- 全身トラッキングで、足が映っていないときに腰が初期位置のまま動かない問題を修正
 - .anim生成タブで、作った.animを読み込み中のアバターで再生して確認できるプレビューを追加
 - .animプレビューで、大きな.anim（約 2 GB まで）を読めるようにした
-- 実験的な全身トラッキングで、`VRCAST_FBT_TEST_VIDEO` に指定した動画を元の FPS でループ再生し、カメラ入力の代わりに使えるようにした
 - 姿勢を見失ったとき、アバターの回転が直前の姿勢に残り続けないようにした
 - 再起動しても、取得済みのモデルを最初から取り直さないようにした
 - 全身トラッキングのタブを、トラッキングタブの下に追加した
 - 全身トラッキングと、トラッキングタブの方式を同時にオンにできないようにした
 - 動きのなめらかさを、全身トラッキングの設定と区切って、トラッカーの動作と同じまとまりに表示するようにした
-- 実験的な全身トラッキングのカメラ一覧が空のまま、更新で画面が固まる問題を修正
-- 実験的な全身トラッキングの Python 環境を、アプリの隣（VRCast_Data）へ置くようにした
-- 実験的な全身トラッキングを MediaPipe BlazePose GHUM Heavy と Hand Landmarker に切り替えた
-- 実験的な全身トラッキングで、付属のままの pip だとモデル取得とカメラ起動が止まる問題を修正
-- 実験的な全身トラッキングの取得状況が文字化けする問題を修正
-- 実験的な全身トラッキングの「モデルを取得」を、ほかの主なボタンと同じ色にした
-- 実験的な全身トラッキングを追加（Web カメラ 1 台で体と指。既定は OFF。モデルは初回にこの PC へ取得する）
-- 実験的な全身トラッキングの説明がカードからはみ出す問題を修正
-- 実験的な全身トラッキングのモデル取得が始まらない問題を修正
-- 実験的な全身トラッキングで、この PC の Python に合う PyTorch を取得するようにした
-- 実験的な全身トラッキングで、カメラ用の OpenCV が未導入のまま起動して落ちる問題を修正
-- 実験的な全身トラッキングのモデル取得中に、今の項目と割合を表示するようにした
-- 実験的な全身トラッキングのモデルを、アプリの隣（VRCast_Data）へ保存するようにした
-- 実験的な全身トラッキングで、この PC の標準の Python では入らない部品があり取得が途中で止まる問題を修正
-- 実験的な全身トラッキングで、Python が無いときは公式の入れ方を表示するようにした
-- 実験的な全身トラッキングのライセンス名から、原文を開けるようにした
+- 実験的な全身トラッキングを実装した
 
 [English]
 - Full-body tracking now uses RTMW3D-X as the main model (models download separately; CPU mode is available; MediaPipe remains as an experimental option)
 - Added license links for RTMW3D-X and its training data on the full-body tracking screen
-- Experimental full-body tracking now plants the support foot as the origin so you can walk around (hip-centered pose alone could not move sideways)
-- Experimental full-body tracking now interpolates between inference frames for smoother motion
+- Added a small note on the full-body tracking screen that RTMW3D-X may be removed later because of license issues
+- Added a reminder on the full-body tracking screen to keep the whole body in the camera view
+- Fixed full-body tracking leaving the hips at the rest pose when the feet were not visible
 - Added a preview in the .anim generation tab that plays a generated .anim on the loaded avatar
 - .anim preview now accepts large clips (up to about 2 GB)
-- Experimental full-body tracking can use the video in `VRCAST_FBT_TEST_VIDEO` as a looping camera input at the video's frame rate
 - Fixed the avatar keeping its last rotation after pose detection is lost
 - A finished model download is kept across restarts instead of starting over
 - Added a Full-body tracking tab under the Tracking tab
 - Full-body tracking and a Tracking-tab method can no longer be on at the same time
 - Grouped motion smoothing with tracker mode, separated from the full-body tracking settings
-- Fixed the experimental full-body tracking camera list staying empty and freezing when refreshed
-- Experimental full-body tracking now keeps its Python environment next to the app (VRCast_Data)
-- Switched experimental full-body tracking to MediaPipe BlazePose GHUM Heavy and Hand Landmarker
-- Fixed experimental full-body tracking stopping during model download and camera startup when pip is still the version bundled with Python
-- Fixed garbled progress text while experimental full-body tracking downloads models
-- Made the experimental full-body tracking download button match the other main buttons
-- Added experimental full-body tracking from one webcam, including fingers (off by default; models download to this PC the first time)
-- Fixed the experimental full-body tracking description overflowing its card
-- Fixed experimental full-body tracking model download failing to start
-- Experimental full-body tracking now downloads a PyTorch build that matches this PC's Python
-- Fixed experimental full-body tracking exiting because OpenCV was not installed yet
-- Added a progress display while experimental full-body tracking downloads its models
-- Experimental full-body tracking now saves downloaded models beside the app
-- Fixed experimental full-body tracking stopping during download when this PC's default Python cannot install a required package
-- Added official Python install guidance for experimental full-body tracking when Python is missing
-- Experimental full-body tracking license names now open the license text
+- Implemented experimental full-body tracking
 
 ■ 4.6.5 (2026-12-12)
 

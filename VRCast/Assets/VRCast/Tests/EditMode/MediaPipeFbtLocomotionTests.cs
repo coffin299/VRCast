@@ -57,5 +57,25 @@ namespace VRCast.Tests
             Assert.That(delta.y, Is.EqualTo(-1f).Within(1e-5f));
             Assert.That(delta.z, Is.EqualTo(0.2f).Within(1e-5f));
         }
+
+        [Test]
+        public void FeetUsable_RejectsFeetAtBottomWithoutLegs()
+        {
+            // 腰が画面下端付近で、足が腰のすぐ下しか無いときは支持足にしない
+            bool usable = MediaPipeFbtLocomotion.FeetUsable(
+                true, new Vector2(628f, 708f), true, new Vector2(640f, 220f),
+                true, new Vector2(600f, 716f), true, new Vector2(656f, 718f), 720);
+            Assert.That(usable, Is.False);
+        }
+
+        [Test]
+        public void HipPixelOffset_MovesWithHipPixels()
+        {
+            Vector3 offset = MediaPipeFbtLocomotion.HipPixelOffset(
+                new Vector2(140f, 80f), new Vector2(100f, 50f), 0.2f, 0.1f, 0.01f);
+            Assert.That(offset.x, Is.EqualTo(-0.4f).Within(1e-5f));
+            Assert.That(offset.y, Is.EqualTo(-0.3f).Within(1e-5f));
+            Assert.That(offset.z, Is.EqualTo(0.1f).Within(1e-5f));
+        }
     }
 }

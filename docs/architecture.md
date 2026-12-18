@@ -241,7 +241,7 @@ Unity の型名との衝突を避けるため、フォルダ・名前空間は�
 | `AnimationSection` | Body & pose タブ（向き・待機ポーズ、待機モーション、揺れもの（PhysBone 近似の ON/OFF とチェーン数）、小物のアニメーション（自動再生の ON/OFF と、小物の Animator・FX の動きの数））。アバター未表示でも揺れもの・小物のアニメーションの ON/OFF は出す |
 | `AnimationGenerationSection` | .anim生成タブ。動画を `FbtSidecarProcess.StartVideoPoseExport` で解析し、`FbtAnimationClipExporter` で Humanoid 用テキスト `.anim` を保存する。同じタブのプレビューで `BodyAnimationClip` を読み、`BodyAnimationPreview` をアバターに付けて再生・停止・ループする（生成時と同じ Humanoid アバター向け） |
 | `FbtAnimationClipExporter` | 全身ランドマークの姿勢フレーム列を、アバターのボーンパス付き `m_LocalRotation` / `m_LocalPosition`（`m_EditorCurves`）のテキスト `.anim` として書き出す（Unity へ再インポート可能な形。腰の平行移動は `MediaPipeFbtLocomotion` と同じ支持足接地） |
-| `MediaPipeFbtLocomotion` | 全身ランドマークのルート移動。推定座標は腰中心で部屋の平行移動を持たないため、画像で下側の足を支持足にし、その足を接地点に固定して腰を相対位置で置く。支持足が替わると接地点を一歩進め、フレームあたり・総移動に上限を付ける |
+| `MediaPipeFbtLocomotion` | 全身ランドマークのルート移動。推定座標は腰中心で部屋の平行移動を持たないため、画像で下側の足を支持足にし、その足を接地点に固定して腰を相対位置で置く。支持足が替わると接地点を一歩進め、フレームあたり・総移動に上限を付ける。足が画面外・脚が短すぎるときは、最初の腰画素からの移動で腰を置く |
 | `MediaPipeFbtRetargeter` | RTMW3D-X / MediaPipe の全身ランドマークを Humanoid へ当てる（実行順 -87）。セグメント方向からボーン回転を解き、腰は `MediaPipeFbtLocomotion` の足接地。推論フレームが届くたびに前フレームとの到着時刻で回転・腰を補間し、その後 One Euro で軽く平滑化する。途絶で接地点と補間サンプルを捨てる |
 | `ParticleSection` | Objects タブのパーティクルのカード（まとまりごとの ON/OFF・すべて ON / OFF・名前の変更とパス。`AppSettings.SetParticleToggles` へ記録）。パーティクルの無いアバターでは出さない |
 | `ExpressionSection` | Face & expressions タブの表情のカード（表情ごとに 1 行で「表情ボタン・キーの割り当てボタン（押すと割り当て待ち、Esc でやめる）・リセット」。割り当てはアバターごとに `AppSettings.SetExpressionHotkeys` へ記録。リセットのショートカットキーと同じなら行の下に警告）。表情ボタンは固定中の表情を押し直すと自動検出へ戻し、固定中は「自動検出に戻す」を出す。ブレンドシェイプの無い追加ボーンがあるときは同じカードに「ボーンの動き」の切り替えを出す（表情が無いアバターでも出す） |
