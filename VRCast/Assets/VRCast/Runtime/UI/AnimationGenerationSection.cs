@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using UnityEngine;
+using VRCast.Animations;
 using VRCast.Avatars;
 using VRCast.Core;
 using VRCast.Platform;
@@ -11,7 +12,7 @@ using VRCast.Tracking;
 
 namespace VRCast.UI
 {
-    /// <summary>Creates a Humanoid animation clip by sampling a video with the MediaPipe pose model.</summary>
+    /// <summary>Creates a Humanoid animation clip by sampling a video with the MediaPipe pose model, and previews it on the loaded avatar.</summary>
     public sealed class AnimationGenerationSection : IDisposable
     {
         private readonly AvatarSession _session;
@@ -20,12 +21,17 @@ namespace VRCast.UI
         private readonly Queue<string> _lines = new Queue<string>();
         private string _videoPath = string.Empty;
         private string _outputPath = string.Empty;
+        private string _previewPath = string.Empty;
         private string _temporaryJsonl;
         private string _status = string.Empty;
         private string _progress = string.Empty;
+        private string _previewStatus = string.Empty;
         private int _sampleFps = 15;
+        private bool _previewLoop = true;
         private NativeProcess _process;
         private LoadedAvatar _targetAvatar;
+        private BodyAnimationPreview _preview;
+        private int _previewAvatarId;
 
         public AnimationGenerationSection(AvatarSession session, AppSettings settings, FbtSidecarProcess sidecar)
         {
@@ -38,6 +44,8 @@ namespace VRCast.UI
         {
             DrainOutput();
             CompleteIfExited();
+            SyncPreviewLifecycle();
+
             GuiControls.BeginCard(Loc.T("Generate an animation from video", ".anim生成", "동영상에서 애니메이션 생성",
                 "从视频生成动画", "從影片產生動畫"));
             GuiControls.Hint(Loc.T(
@@ -90,6 +98,55 @@ namespace VRCast.UI
             if (!string.IsNullOrEmpty(_progress)) GuiControls.Hint(_progress);
             if (!string.IsNullOrEmpty(_status)) GuiControls.Hint(_status);
             GuiControls.EndCard();
+
+            DrawPreviewCard(avatar, ready);
+        }
+
+        private void DrawPreviewCard(LoadedAvatar avatar, bool ready)
+        {
+            GuiControls.BeginCard(Loc.T("Preview on avatar", "アバターでプレビュー", "아바타에서 미리보기",
+                "在虚拟形象上预览", "在虛擬形象上預覽"));
+            GuiControls.Hint(Loc.T(
+                "Play a generated .anim on the loaded Humanoid avatar. Body tracking and idle motion pause while previewing.",
+                "生成した.animを読み込み中のHumanoidアバターで再生します。プレビュー中は体のトラッキングと待機モーションを止めます。",
+                "생성한 .anim을 불러온 Humanoid 아바타에서 재생합니다. 미리보기 중에는 몸 트래킹과 대기 모션을 멈춥니다.",
+                "在已加载的 Humanoid 虚拟形象上播放生成的 .anim。预览期间会暂停身体追踪和待机动作。",
+                "在已載入的 Humanoid 虛擬形象上播放產生的 .anim。預覽期間會暫停身體追蹤與待機動作。"));
+
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button(Loc.T("Choose .anim", ".animを選択", ".anim 선택", "选择 .anim", "選擇 .anim"), GUILayout.Height(30f)))
+                ChoosePreview();
+            GUILayout.Label(string.IsNullOrEmpty(_previewPath)
+                    ? Loc.T("No .anim selected", ".anim未選択", ".anim 미선택", "未选择 .anim", "未選擇 .anim")
+                    : Path.GetFileName(_previewPath),
+                UiTheme.Current.Hint, GUILayout.ExpandWidth(true));
+            GUILayout.EndHorizontal();
+
+            _previewLoop = GUILayout.Toggle(_previewLoop, Loc.T("Loop", "ループ", "반복", "循环", "循環"));
+
+            bool playing = _preview != null && _preview.IsPlaying;
+            if (playing && _preview.Loop != _previewLoop)
+                _preview.Loop = _previewLoop;
+
+            GUILayout.BeginHorizontal();
+            GUI.enabled = ready && !string.IsNullOrEmpty(_previewPath) && File.Exists(_previewPath) && !playing;
+            if (GUILayout.Button(Loc.T("Play", "再生", "재생", "播放", "播放"), GUILayout.Height(34f)))
+                StartPreview(avatar);
+            GUI.enabled = playing;
+            if (GUILayout.Button(Loc.T("Stop", "停止", "정지", "停止", "停止"), GUILayout.Height(34f)))
+                StopPreview();
+            GUI.enabled = true;
+            GUILayout.EndHorizontal();
+
+            if (playing)
+            {
+                float length = Mathf.Max(_preview.Length, 0.0001f);
+                float t = Mathf.Clamp(_preview.Time, 0f, length);
+                GuiControls.Hint(string.Format(CultureInfo.InvariantCulture, "{0:0.0} / {1:0.0} s", t, length));
+            }
+
+            if (!string.IsNullOrEmpty(_previewStatus)) GuiControls.Hint(_previewStatus);
+            GuiControls.EndCard();
         }
 
         private void ChooseVideo()
@@ -105,13 +162,26 @@ namespace VRCast.UI
             string fileName = !string.IsNullOrEmpty(_videoPath) ? Path.GetFileNameWithoutExtension(_videoPath) + ".anim" : "motion.anim";
             string path = FileDialog.SaveFile(Loc.T("Save animation clip", ".animを保存", ".anim 저장", ".anim 저장", ".anim 저장"),
                 "Unity animation", ".anim", initial, fileName);
-            if (path != null) _outputPath = path;
+            if (path != null)
+            {
+                _outputPath = path;
+                _previewPath = path;
+            }
+        }
+
+        private void ChoosePreview()
+        {
+            string initial = !string.IsNullOrEmpty(_previewPath) ? _previewPath : _outputPath;
+            string path = FileDialog.OpenFile(Loc.T("Choose animation clip", ".animを選択", ".anim 선택", "选择 .anim", "選擇 .anim"),
+                "Unity animation", new[] { ".anim" }, initial);
+            if (path != null) _previewPath = path;
         }
 
         private void StartExport()
         {
             try
             {
+                StopPreview();
                 _temporaryJsonl = Path.Combine(Application.temporaryCachePath, "vrcast-animation-" + Guid.NewGuid().ToString("N") + ".jsonl");
                 _targetAvatar = _session.Current;
                 _progress = string.Empty;
@@ -170,6 +240,8 @@ namespace VRCast.UI
                 FbtAnimationClipExporter.Export(_outputPath, _targetAvatar.Animator, frames, _settings.experimentalFbtUserHeight);
                 _status = Loc.T("Saved ", "保存しました: ", "저장됨: ", "已保存：", "已儲存：") + _outputPath;
                 _progress = "100%";
+                _previewPath = _outputPath;
+                _previewStatus = Loc.T("Ready to preview.", "プレビューできます。", "미리볼 수 있습니다.", "可以预览。", "可以預覽。");
             }
             catch (Exception e)
             {
@@ -181,6 +253,114 @@ namespace VRCast.UI
             {
                 CleanupTemporary();
                 _targetAvatar = null;
+            }
+        }
+
+        private void StartPreview(LoadedAvatar avatar)
+        {
+            if (avatar == null || avatar.Instance == null || !avatar.IsHumanoid)
+            {
+                _previewStatus = Loc.T("Load a Humanoid avatar first.", "先にHumanoidアバターを読み込んでください。",
+                    "먼저 Humanoid 아바타를 불러오세요.", "请先加载 Humanoid 虚拟形象。", "請先載入 Humanoid 虛擬形象。");
+                return;
+            }
+
+            if (string.IsNullOrEmpty(_previewPath) || !File.Exists(_previewPath))
+            {
+                _previewStatus = Loc.T("Choose a .anim file first.", "先に.animを選んでください。", ".anim을 먼저 선택하세요.",
+                    "请先选择 .anim 文件。", "請先選擇 .anim 檔案。");
+                return;
+            }
+
+            if (!BodyAnimationClip.TryLoad(_previewPath, out BodyAnimationClip clip, out BodyAnimationError error))
+            {
+                _previewStatus = DescribePreviewError(error);
+                return;
+            }
+
+            BodyAnimationPreview player = avatar.Instance.GetComponent<BodyAnimationPreview>()
+                ?? avatar.Instance.AddComponent<BodyAnimationPreview>();
+            if (!player.Play(avatar.Instance.transform, clip, _previewLoop))
+            {
+                _previewStatus = Loc.T(
+                    "No matching bones found. Preview with the same Humanoid avatar used to generate the .anim.",
+                    "一致するボーンがありません。生成時と同じHumanoidアバターでプレビューしてください。",
+                    "일치하는 본이 없습니다. 생성에 사용한 것과 같은 Humanoid 아바타로 미리보세요.",
+                    "未找到匹配的骨骼。请用生成 .anim 时相同的 Humanoid 虚拟形象预览。",
+                    "找不到相符的骨骼。請用產生 .anim 時相同的 Humanoid 虛擬形象預覽。");
+                return;
+            }
+
+            _preview = player;
+            _previewAvatarId = avatar.Instance.GetInstanceID();
+            _previewStatus = Loc.T("Playing…", "再生中…", "재생 중…", "播放中…", "播放中…");
+        }
+
+        private void StopPreview()
+        {
+            bool wasPlaying = _preview != null && _preview.IsPlaying;
+            if (_preview != null)
+            {
+                _preview.Stop();
+                _preview = null;
+            }
+
+            _previewAvatarId = 0;
+            if (wasPlaying)
+                _previewStatus = Loc.T("Stopped.", "停止しました。", "정지됨.", "已停止。", "已停止。");
+        }
+
+        private void SyncPreviewLifecycle()
+        {
+            if (_preview == null) return;
+
+            LoadedAvatar avatar = _session != null ? _session.Current : null;
+            GameObject instance = avatar != null ? avatar.Instance : null;
+
+            // アバター差し替え・破棄を追従する
+            if (instance == null || instance.GetInstanceID() != _previewAvatarId)
+            {
+                StopPreview();
+                return;
+            }
+
+            // ループなし再生の自然終了
+            if (!_preview.IsPlaying)
+            {
+                _preview = null;
+                _previewAvatarId = 0;
+                _previewStatus = Loc.T("Finished.", "再生が終わりました。", "재생이 끝났습니다.", "播放结束。", "播放結束。");
+            }
+        }
+
+        private static string DescribePreviewError(BodyAnimationError error)
+        {
+            switch (error)
+            {
+                case BodyAnimationError.TooLarge:
+                    return Loc.T("The .anim file is too large.", ".animが大きすぎます。", ".anim이 너무 큽니다.",
+                        ".anim 文件过大。", ".anim 檔案過大。");
+                case BodyAnimationError.NotText:
+                    return Loc.T("Binary .anim files cannot be previewed. Use a text .anim.",
+                        "バイナリ形式の.animはプレビューできません。テキスト形式を使ってください。",
+                        "바이너리 .anim은 미리볼 수 없습니다. 텍스트 형식을 사용하세요.",
+                        "无法预览二进制 .anim。请使用文本格式。",
+                        "無法預覽二進位 .anim。請使用文字格式。");
+                case BodyAnimationError.NotAnimationClip:
+                    return Loc.T("This file is not an AnimationClip.", "AnimationClipではありません。",
+                        "AnimationClip이 아닙니다.", "不是 AnimationClip。", "不是 AnimationClip。");
+                case BodyAnimationError.NoTransformCurves:
+                    return Loc.T("No body bone curves found in this .anim.",
+                        "この.animに体のボーンのカーブがありません。",
+                        "이 .anim에 몸 본 커브가 없습니다.",
+                        "此 .anim 中没有身体骨骼曲线。",
+                        "此 .anim 中沒有身體骨骼曲線。");
+                case BodyAnimationError.Malformed:
+                    return Loc.T("Could not parse the .anim file.", ".animを読めませんでした。",
+                        ".anim을 읽지 못했습니다.", "无法解析 .anim。", "無法解析 .anim。");
+                default:
+                    return Loc.T("Could not open the .anim file.", ".animを開けませんでした。",
+                        ".anim을 열 수 없습니다.", "无法打开 .anim。", "無法開啟 .anim。");
             }
         }
 
@@ -208,6 +388,7 @@ namespace VRCast.UI
 
         public void Dispose()
         {
+            StopPreview();
             if (_process != null)
             {
                 _process.Kill();

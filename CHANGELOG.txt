@@ -7,6 +7,7 @@ Newest first. Each version is written in Japanese, then English.
 ■ 未リリース / Unreleased
 
 [日本語]
+- .anim生成タブで、作った.animを読み込み中のアバターで再生して確認できるプレビューを追加
 - 実験的な全身トラッキングで、`VRCAST_FBT_TEST_VIDEO` に指定した動画を元の FPS でループ再生し、カメラ入力の代わりに使えるようにした
 - 姿勢を見失ったとき、アバターの回転が直前の姿勢に残り続けないようにした
 - 再起動しても、取得済みのモデルを最初から取り直さないようにした
@@ -31,6 +32,7 @@ Newest first. Each version is written in Japanese, then English.
 - 実験的な全身トラッキングのライセンス名から、原文を開けるようにした
 
 [English]
+- Added a preview in the .anim generation tab that plays a generated .anim on the loaded avatar
 - Experimental full-body tracking can use the video in `VRCAST_FBT_TEST_VIDEO` as a looping camera input at the video's frame rate
 - Fixed the avatar keeping its last rotation after pose detection is lost
 - A finished model download is kept across restarts instead of starting over
