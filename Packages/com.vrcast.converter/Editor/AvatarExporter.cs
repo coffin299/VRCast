@@ -697,7 +697,7 @@ namespace VRCast.Converter.Editor
             };
 
             // LZ4 圧縮で部分読込を可能にし、エラーは厳格に扱う
-            // 書き出し中だけバリアント削り込みと Optimize Mesh Data を抑え、アプリで砂嵐／マゼンタになるのを防ぐ
+            // 書き出し中だけ Optimize Mesh Data を切り、アプリで使うシェーダーバリアント以外はコンパイルしない
             // （VRChat プロジェクトは Optimize Mesh Data が ON のことが多く、lilToon の UV1 以降が削られる既知問題がある）
             // Android 向けのままここまで来ない想定（Validate で止める）だが、念のため落とす
             if (!IsRequiredBuildTargetActive)
@@ -732,6 +732,13 @@ namespace VRCast.Converter.Editor
                 }
 
                 manifest = BuildPipeline.BuildAssetBundles(bundleDir, builds, options, BundleTarget);
+
+                if (buildScope.StrippedShaderVariants > 0)
+                {
+                    ExportLog.Info(
+                        $"Skipped compiling {buildScope.StrippedShaderVariants} unused shader variant(s) (lightmaps, fog, point/spot lights, etc.).",
+                        $"アプリで使わないシェーダーバリアント {buildScope.StrippedShaderVariants} 件のコンパイルを省きました（ライトマップ・フォグ・ポイント／スポットライト等）。");
+                }
             }
 
             if (manifest == null)

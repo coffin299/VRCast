@@ -7,8 +7,8 @@ namespace VRCast.Tracking
 {
     /// <summary>
     /// 全身ランドマーク（RTMW3D-X / MediaPipe）を Humanoid へ当てる。旧 VMC の回転パケットとは分けている。
-    /// 各セグメントはアバタールート基準の向きから解き、肩のヨーは胴体へ伝える。
-    /// 平行移動は支持足接地。推論のあいだは到着時刻で回転と腰を補間する。
+    /// 各セグメントはアバタールート基準の向きから解き、肩のヨーは胴体へ伝える。手と指も同じ向きで解く。
+    /// 平行移動は支持足接地。足が見えないときは設定に従い脚を直立させる。推論のあいだは到着時刻で回転と腰を補間する。
     /// </summary>
     [DefaultExecutionOrder(-87)]
     public sealed class MediaPipeFbtRetargeter : MonoBehaviour
@@ -17,25 +17,7 @@ namespace VRCast.Tracking
         private const float FilterBeta = 0.04f;
         private const float FadeSeconds = 0.2f;
 
-        private static readonly Segment[] Segments =
-        {
-            new Segment(HumanBodyBones.Hips, "hips", "spine", HumanBodyBones.Spine),
-            new Segment(HumanBodyBones.Spine, "spine", "chest", HumanBodyBones.Chest),
-            new Segment(HumanBodyBones.Chest, "chest", "upper_chest", HumanBodyBones.UpperChest),
-            new Segment(HumanBodyBones.UpperChest, "upper_chest", "neck", HumanBodyBones.Neck),
-            new Segment(HumanBodyBones.LeftShoulder, "upper_chest", "left_shoulder", HumanBodyBones.LeftUpperArm),
-            new Segment(HumanBodyBones.RightShoulder, "upper_chest", "right_shoulder", HumanBodyBones.RightUpperArm),
-            new Segment(HumanBodyBones.LeftUpperArm, "left_shoulder", "left_upper_arm", HumanBodyBones.LeftLowerArm),
-            new Segment(HumanBodyBones.RightUpperArm, "right_shoulder", "right_upper_arm", HumanBodyBones.RightLowerArm),
-            new Segment(HumanBodyBones.LeftLowerArm, "left_upper_arm", "left_lower_arm", HumanBodyBones.LeftHand),
-            new Segment(HumanBodyBones.RightLowerArm, "right_upper_arm", "right_lower_arm", HumanBodyBones.RightHand),
-            new Segment(HumanBodyBones.LeftUpperLeg, "left_upper_leg", "left_lower_leg", HumanBodyBones.LeftLowerLeg),
-            new Segment(HumanBodyBones.RightUpperLeg, "right_upper_leg", "right_lower_leg", HumanBodyBones.RightLowerLeg),
-            new Segment(HumanBodyBones.LeftLowerLeg, "left_lower_leg", "left_foot", HumanBodyBones.LeftFoot),
-            new Segment(HumanBodyBones.RightLowerLeg, "right_lower_leg", "right_foot", HumanBodyBones.RightFoot),
-            new Segment(HumanBodyBones.LeftFoot, "left_foot", "left_toes", HumanBodyBones.LeftToes),
-            new Segment(HumanBodyBones.RightFoot, "right_foot", "right_toes", HumanBodyBones.RightToes),
-        };
+        private static readonly Segment[] Segments = CreateSegments();
 
         private readonly FbtRotationSmoother[] _filters = new FbtRotationSmoother[HumanoidPoseFrame.BoneCount];
         private readonly FbtVectorSmoother _hipFilter = new FbtVectorSmoother();
@@ -117,11 +99,23 @@ namespace VRCast.Tracking
             {
                 int bone = (int)segment.Bone;
                 Transform start = _bones[bone];
-                Transform end = _bones[(int)segment.Child];
-                if (start != null && end != null)
+                if (start == null)
                 {
-                    _restDirections[bone] = _root.InverseTransformDirection(end.position - start.position).normalized;
+                    continue;
                 }
+
+                // 指先は子ボーンが無いので、親からこのボーンへの向きを使う
+                Transform end = segment.Child != HumanBodyBones.LastBone ? _bones[(int)segment.Child] : null;
+                Vector3 direction = end != null ? end.position - start.position : Vector3.zero;
+                if (direction.sqrMagnitude < 1e-8f)
+                {
+                    int parent = HumanoidRetarget.Parent[bone];
+                    direction = parent >= 0 && _bones[parent] != null
+                        ? start.position - _bones[parent].position
+                        : start.forward;
+                }
+
+                _restDirections[bone] = _root.InverseTransformDirection(direction.normalized);
             }
 
             Transform hips = _bones[(int)HumanBodyBones.Hips];
@@ -327,10 +321,24 @@ namespace VRCast.Tracking
                 hasBodyHead, bodyHead, hasBodyHip, bodyHip, hasBodyLeftFoot, bodyLeftFoot, hasBodyRightFoot,
                 bodyRightFoot, frame.InputHeight);
 
+            bool standLegs = _settings.experimentalFbtStandWhenFeetHidden && !feetUsable;
             foreach (Segment segment in Segments)
             {
                 int bone = (int)segment.Bone;
-                if (_bones[bone] == null || !points.TryGetValue(segment.Start, out Vector3 start)
+                if (_bones[bone] == null)
+                {
+                    continue;
+                }
+
+                // 足が見えないときは、脚だけ読込時の直立へ戻す
+                if (standLegs && MediaPipeFbtLocomotion.IsLegBone(segment.Bone))
+                {
+                    targetRotations[bone] = _restRootRotations[bone];
+                    drive[bone] = true;
+                    continue;
+                }
+
+                if (!points.TryGetValue(segment.Start, out Vector3 start)
                     || !points.TryGetValue(segment.End, out Vector3 end))
                 {
                     continue;
@@ -481,6 +489,52 @@ namespace VRCast.Tracking
         {
             return bone == HumanBodyBones.Hips || bone == HumanBodyBones.Spine
                 || bone == HumanBodyBones.Chest || bone == HumanBodyBones.UpperChest;
+        }
+
+        /// <summary>体・手・指のセグメント。手は手首から中指の付け根、指先は子ボーン無し。</summary>
+        private static Segment[] CreateSegments()
+        {
+            var segments = new List<Segment>
+            {
+                new Segment(HumanBodyBones.Hips, "hips", "spine", HumanBodyBones.Spine),
+                new Segment(HumanBodyBones.Spine, "spine", "chest", HumanBodyBones.Chest),
+                new Segment(HumanBodyBones.Chest, "chest", "upper_chest", HumanBodyBones.UpperChest),
+                new Segment(HumanBodyBones.UpperChest, "upper_chest", "neck", HumanBodyBones.Neck),
+                new Segment(HumanBodyBones.LeftShoulder, "upper_chest", "left_shoulder", HumanBodyBones.LeftUpperArm),
+                new Segment(HumanBodyBones.RightShoulder, "upper_chest", "right_shoulder", HumanBodyBones.RightUpperArm),
+                new Segment(HumanBodyBones.LeftUpperArm, "left_shoulder", "left_upper_arm", HumanBodyBones.LeftLowerArm),
+                new Segment(HumanBodyBones.RightUpperArm, "right_shoulder", "right_upper_arm", HumanBodyBones.RightLowerArm),
+                new Segment(HumanBodyBones.LeftLowerArm, "left_upper_arm", "left_lower_arm", HumanBodyBones.LeftHand),
+                new Segment(HumanBodyBones.RightLowerArm, "right_upper_arm", "right_lower_arm", HumanBodyBones.RightHand),
+                new Segment(HumanBodyBones.LeftHand, "left_lower_arm", "left_middle_proximal", HumanBodyBones.LeftMiddleProximal),
+                new Segment(HumanBodyBones.RightHand, "right_lower_arm", "right_middle_proximal", HumanBodyBones.RightMiddleProximal),
+                new Segment(HumanBodyBones.LeftUpperLeg, "left_upper_leg", "left_lower_leg", HumanBodyBones.LeftLowerLeg),
+                new Segment(HumanBodyBones.RightUpperLeg, "right_upper_leg", "right_lower_leg", HumanBodyBones.RightLowerLeg),
+                new Segment(HumanBodyBones.LeftLowerLeg, "left_lower_leg", "left_foot", HumanBodyBones.LeftFoot),
+                new Segment(HumanBodyBones.RightLowerLeg, "right_lower_leg", "right_foot", HumanBodyBones.RightFoot),
+                new Segment(HumanBodyBones.LeftFoot, "left_foot", "left_toes", HumanBodyBones.LeftToes),
+                new Segment(HumanBodyBones.RightFoot, "right_foot", "right_toes", HumanBodyBones.RightToes),
+            };
+            AddFingers(segments, "left", HumanBodyBones.LeftThumbProximal);
+            AddFingers(segments, "right", HumanBodyBones.RightThumbProximal);
+            return segments.ToArray();
+        }
+
+        private static void AddFingers(List<Segment> segments, string side, HumanBodyBones start)
+        {
+            string[] fingers = { "thumb", "index", "middle", "ring", "little" };
+            int bone = (int)start;
+            for (int finger = 0; finger < fingers.Length; finger++)
+            {
+                string prefix = side + "_" + fingers[finger];
+                segments.Add(new Segment((HumanBodyBones)bone, prefix + "_proximal", prefix + "_intermediate",
+                    (HumanBodyBones)(bone + 1)));
+                segments.Add(new Segment((HumanBodyBones)(bone + 1), prefix + "_intermediate", prefix + "_distal",
+                    (HumanBodyBones)(bone + 2)));
+                segments.Add(new Segment((HumanBodyBones)(bone + 2), prefix + "_distal", prefix + "_tip",
+                    HumanBodyBones.LastBone));
+                bone += 3;
+            }
         }
 
         private readonly struct Segment

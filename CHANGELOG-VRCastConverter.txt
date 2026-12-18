@@ -11,6 +11,14 @@ Newest first. Section headers are the app version that shipped the change.
 Raise `Packages/com.vrcast.converter/package.json` only when this file gets new entries,
 and set it to that same app version. App-only releases leave it unchanged.
 
+■ 未リリース / Unreleased
+
+[日本語]
+- 書き出し中のシェーダーコンパイルを短くした（アプリが使わないライトマップ・フォグ・ポイント／スポットライト向けのバリエーションはコンパイルしません。既に書き出したアバターはそのまま使えます。書き出し直すとファイルが小さくなることがあります）
+
+[English]
+- Shortened shader compiling during export (variants for lightmaps, fog, and point/spot lights that the app does not use are skipped; already exported avatars still work; re-exporting can make the file smaller)
+
 ■ 4.6.5 (2026-12-12)
 
 [日本語]

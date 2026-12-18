@@ -174,5 +174,14 @@ namespace VRCast.Tracking
         {
             plant = default;
         }
+
+        /// <summary>脚と足のボーンか。足が見えないときの直立補正で使う。</summary>
+        public static bool IsLegBone(HumanBodyBones bone)
+        {
+            return bone == HumanBodyBones.LeftUpperLeg || bone == HumanBodyBones.RightUpperLeg
+                || bone == HumanBodyBones.LeftLowerLeg || bone == HumanBodyBones.RightLowerLeg
+                || bone == HumanBodyBones.LeftFoot || bone == HumanBodyBones.RightFoot
+                || bone == HumanBodyBones.LeftToes || bone == HumanBodyBones.RightToes;
+        }
     }
 }

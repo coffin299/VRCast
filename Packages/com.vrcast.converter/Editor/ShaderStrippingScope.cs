@@ -5,15 +5,17 @@ using UnityEngine.Rendering;
 namespace VRCast.Converter.Editor
 {
     /// <summary>
-    /// AssetBundle 書き出しのあいだだけ、Graphics 設定のシェーダー削り込みを緩める。
-    /// Automatic のままだとシーン未使用のライトマップ／フォグ／インスタンス用バリアントが削られ、
-    /// アプリ側で砂嵐やマゼンタになることがある。終わったら必ず元に戻す。
+    /// AssetBundle 書き出しのあいだだけ、Graphics 設定のシェーダー削り込みを VRCast 向けにする。
+    /// Automatic のままだと、書き出し側シーンに無い組み合わせが削られアプリで砂嵐やマゼンタになることがある。
+    /// 全部残すと lilToon のバリアントが数千通りになり、書き出しが CPU を使い切る。
+    /// ライトマップとフォグはアプリで使わないので外し、インスタンスは使っているマテリアルの分だけ残す。
+    /// 終わったら必ず元に戻す。
     /// </summary>
     internal sealed class ShaderStrippingScope : IDisposable
     {
         // 0 = Automatic / Strip Unused, 1 = Custom / Strip All, 2 = Keep All（Instancing のみ）
         private const int CustomMode = 1;
-        private const int InstancingKeepAll = 2;
+        private const int InstancingStripUnused = 0;
 
         private readonly SerializedObject _graphics;
         private readonly int _lightmap;
@@ -49,13 +51,16 @@ namespace VRCast.Converter.Editor
             _lightmapKeep = ReadBools(LightmapKeepNames);
             _fogKeep = ReadBools(FogKeepNames);
 
-            // Custom + 全モード残す / Instancing は Keep All
+            // Custom でライトマップ／フォグを全部外し、Instancing は未使用だけ削る
             WriteEnum("m_LightmapStripping", CustomMode);
             WriteEnum("m_FogStripping", CustomMode);
-            WriteEnum("m_InstancingStripping", InstancingKeepAll);
-            WriteBools(LightmapKeepNames, true);
-            WriteBools(FogKeepNames, true);
+            WriteEnum("m_InstancingStripping", InstancingStripUnused);
+            WriteBools(LightmapKeepNames, false);
+            WriteBools(FogKeepNames, false);
             _graphics.ApplyModifiedPropertiesWithoutUndo();
+
+            // Graphics 設定だけでは残るポイントライト等も、コンパイル前に除く
+            ShaderVariantStripper.Begin();
         }
 
         public void Dispose()
@@ -66,6 +71,7 @@ namespace VRCast.Converter.Editor
             }
 
             _disposed = true;
+            ShaderVariantStripper.End();
             WriteEnum("m_LightmapStripping", _lightmap);
             WriteEnum("m_FogStripping", _fog);
             WriteEnum("m_InstancingStripping", _instancing);

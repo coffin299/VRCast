@@ -27,6 +27,7 @@ namespace VRCast.Tracking
 
         private readonly object _lock = new object();
         private readonly FbtPoseBuffer _poses = new FbtPoseBuffer();
+        private readonly FbtLandmarkSmoother _smoother = new FbtLandmarkSmoother();
         private AppSettings _settings;
         private NativeProcess _process;
         private string _mode = string.Empty;
@@ -369,6 +370,7 @@ namespace VRCast.Tracking
         {
             StopNetwork();
             _poses.Clear();
+            _smoother.Reset();
             _lastOscFrame = -1;
             lock (_lock)
             {
@@ -440,6 +442,7 @@ namespace VRCast.Tracking
         private void StopNetwork()
         {
             _network = false;
+            _smoother.Reset();
             try
             {
                 _poseClient?.Close();
@@ -498,7 +501,8 @@ namespace VRCast.Tracking
             // 受け取ったうち最新の 1 件だけ解釈する。古い番号はバッファが捨てる
             if (json != null && FbtPacket.TryParseFrame(json, out FbtFrame frame))
             {
-                _poses.Push(frame);
+                // 生骨格・アバター・OSC が同じ平滑化済み姿勢を使う
+                _poses.Push(_smoother.Apply(frame));
             }
         }
 

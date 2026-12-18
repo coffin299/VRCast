@@ -6,7 +6,7 @@ namespace VRCast.Converter.Editor
 {
     /// <summary>
     /// AssetBundle 書き出しのあいだだけ、見た目を壊しやすいプロジェクト設定を抑える。
-    /// ・シェーダーバリアントの削り込み（ライトマップ／フォグ／インスタンス）
+    /// ・シェーダーバリアント（アプリが使う平行光源・影は残し、ライトマップ／フォグ等は外す）
     /// ・Optimize Mesh Data（UV1 以降が削られ、lilToon 等が砂嵐になる Unity 2022 の既知問題）
     /// 終わったら必ず元に戻す。
     /// </summary>
@@ -31,6 +31,11 @@ namespace VRCast.Converter.Editor
         /// Optimize Mesh Data を書き出し中に OFF にしたとき true（ログ用）。
         /// </summary>
         public bool DisabledMeshOptimization => _stripUnusedMeshComponents;
+
+        /// <summary>
+        /// 書き出し中にコンパイル対象から外したシェーダーバリアント数（ログ用）。
+        /// </summary>
+        public int StrippedShaderVariants => ShaderVariantStripper.StrippedCount;
 
         public void Dispose()
         {

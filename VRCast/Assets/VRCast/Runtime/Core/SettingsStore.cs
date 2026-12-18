@@ -60,6 +60,12 @@ namespace VRCast.Core
                     return new AppSettings();
                 }
 
+                // JsonUtility は欠けた bool を false にする。新しい直立補正は、項目が無いとき既定の ON へ戻す
+                if (json.IndexOf("experimentalFbtStandWhenFeetHidden", System.StringComparison.Ordinal) < 0)
+                {
+                    settings.experimentalFbtStandWhenFeetHidden = true;
+                }
+
                 // 範囲外の値を補正してから返す
                 settings.Sanitize();
                 VRCastLog.Info(LogCategory, $"Loaded settings: {FilePath}");

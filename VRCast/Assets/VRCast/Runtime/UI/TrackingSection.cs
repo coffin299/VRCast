@@ -1864,6 +1864,10 @@ namespace VRCast.UI
             GuiControls.Hint(_settings.experimentalFbtCalibrated
                 ? Loc.T("Calibrated", "キャリブレーション済み", "보정됨", "已校准", "已校正")
                 : Loc.T("Not calibrated", "未キャリブレーション", "보정 안 됨", "未校准", "未校正"));
+            _settings.experimentalFbtStandWhenFeetHidden = GUILayout.Toggle(
+                _settings.experimentalFbtStandWhenFeetHidden,
+                Loc.T("Stand the legs when the feet are hidden", "足が見えないときは足を直立させる",
+                    "발이 보이지 않으면 다리를 곧게 세우기", "脚不可见时让腿保持直立", "腳不可見時讓腿保持直立"));
             _settings.experimentalFbtOscEnabled = GUILayout.Toggle(
                 _settings.experimentalFbtOscEnabled,
                 Loc.T("Send 8 trackers to VRChat (OSC)", "VRChat へ 8 点を送る（OSC）",

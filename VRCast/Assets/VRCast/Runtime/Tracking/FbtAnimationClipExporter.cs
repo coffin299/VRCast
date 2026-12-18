@@ -26,27 +26,10 @@ namespace VRCast.Tracking
             }
         }
 
-        private static readonly Segment[] Segments =
-        {
-            new Segment(HumanBodyBones.Hips, HumanBodyBones.Spine, "hips", "spine"),
-            new Segment(HumanBodyBones.Spine, HumanBodyBones.Chest, "spine", "chest"),
-            new Segment(HumanBodyBones.Chest, HumanBodyBones.UpperChest, "chest", "upper_chest"),
-            new Segment(HumanBodyBones.UpperChest, HumanBodyBones.Neck, "upper_chest", "neck"),
-            new Segment(HumanBodyBones.LeftShoulder, HumanBodyBones.LeftUpperArm, "upper_chest", "left_shoulder"),
-            new Segment(HumanBodyBones.RightShoulder, HumanBodyBones.RightUpperArm, "upper_chest", "right_shoulder"),
-            new Segment(HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm, "left_shoulder", "left_upper_arm"),
-            new Segment(HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm, "right_shoulder", "right_upper_arm"),
-            new Segment(HumanBodyBones.LeftLowerArm, HumanBodyBones.LeftHand, "left_upper_arm", "left_lower_arm"),
-            new Segment(HumanBodyBones.RightLowerArm, HumanBodyBones.RightHand, "right_upper_arm", "right_lower_arm"),
-            new Segment(HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg, "left_upper_leg", "left_lower_leg"),
-            new Segment(HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg, "right_upper_leg", "right_lower_leg"),
-            new Segment(HumanBodyBones.LeftLowerLeg, HumanBodyBones.LeftFoot, "left_lower_leg", "left_foot"),
-            new Segment(HumanBodyBones.RightLowerLeg, HumanBodyBones.RightFoot, "right_lower_leg", "right_foot"),
-            new Segment(HumanBodyBones.LeftFoot, HumanBodyBones.LeftToes, "left_foot", "left_toes"),
-            new Segment(HumanBodyBones.RightFoot, HumanBodyBones.RightToes, "right_foot", "right_toes"),
-        };
+        private static readonly Segment[] Segments = CreateSegments();
 
-        public static void Export(string path, Animator animator, IReadOnlyList<FbtFrame> frames, float userHeight)
+        public static void Export(string path, Animator animator, IReadOnlyList<FbtFrame> frames, float userHeight,
+            bool standWhenFeetHidden = true)
         {
             if (animator == null || !animator.isHuman || frames == null || frames.Count == 0)
                 throw new InvalidOperationException("A Humanoid avatar and pose frames are required.");
@@ -66,9 +49,19 @@ namespace VRCast.Tracking
             foreach (Segment segment in Segments)
             {
                 Transform start = bones[(int)segment.Bone];
-                Transform end = bones[(int)segment.Child];
-                if (start != null && end != null)
-                    restDirections[(int)segment.Bone] = root.InverseTransformDirection(end.position - start.position).normalized;
+                if (start == null)
+                    continue;
+                Transform end = segment.Child != HumanBodyBones.LastBone ? bones[(int)segment.Child] : null;
+                Vector3 direction = end != null ? end.position - start.position : Vector3.zero;
+                if (direction.sqrMagnitude < 1e-8f)
+                {
+                    int parent = HumanoidRetarget.Parent[(int)segment.Bone];
+                    direction = parent >= 0 && bones[parent] != null
+                        ? start.position - bones[parent].position
+                        : start.forward;
+                }
+
+                restDirections[(int)segment.Bone] = root.InverseTransformDirection(direction.normalized);
             }
 
             Vector3 restHips = bones[(int)HumanBodyBones.Hips] != null
@@ -84,18 +77,21 @@ namespace VRCast.Tracking
             Vector3 restHipsLocal = bones[(int)HumanBodyBones.Hips] != null
                 ? bones[(int)HumanBodyBones.Hips].localPosition : Vector3.zero;
 
+            var smoothed = new List<FbtFrame>(frames);
+            new FbtLandmarkSmoother().ApplyInPlace(smoothed);
+
             var keys = new List<FramePose>();
             float firstTimestamp = -1f;
-            for (int i = 0; i < frames.Count; i++)
+            for (int i = 0; i < smoothed.Count; i++)
             {
-                FbtFrame frame = frames[i];
+                FbtFrame frame = smoothed[i];
                 if (frame == null || !frame.SkeletonOk || !FbtPacket.IsLandmarkModel(frame.Model))
                     continue;
                 float timestamp = Math.Max(0, frame.TimestampNs) / 1_000_000_000f;
                 if (firstTimestamp < 0f) firstTimestamp = timestamp;
                 FramePose pose = BuildPose(frame, timestamp - firstTimestamp, root, bones, restRotations,
                     restDirections, userHeight, restHips, restLeftFoot, restRightFoot, restHipsLocal, ref plant,
-                    ref hipPixelAnchor, ref hipZAnchor, ref hasHipPixelAnchor);
+                    ref hipPixelAnchor, ref hipZAnchor, ref hasHipPixelAnchor, standWhenFeetHidden);
                 if (keys.Count > 0)
                 {
                     Quaternion[] previous = keys[keys.Count - 1].Rotations;
@@ -120,7 +116,7 @@ namespace VRCast.Tracking
             Quaternion[] restRotations, Vector3[] restDirections, float userHeight, Vector3 restHips,
             Vector3 restLeftFoot, Vector3 restRightFoot, Vector3 restHipsLocal,
             ref MediaPipeFbtLocomotion.PlantState plant, ref Vector2 hipPixelAnchor, ref float hipZAnchor,
-            ref bool hasHipPixelAnchor)
+            ref bool hasHipPixelAnchor, bool standWhenFeetHidden)
         {
             var points = new Dictionary<string, Vector3>();
             var pixels = new Dictionary<string, Vector2>();
@@ -156,10 +152,20 @@ namespace VRCast.Tracking
             for (int i = 0; i < bones.Length; i++)
                 targetWorld[i] = root.rotation * restRotations[i];
 
+            bool standLegs = standWhenFeetHidden && !feetUsable;
             foreach (Segment segment in Segments)
             {
                 int index = (int)segment.Bone;
-                if (bones[index] == null || !points.TryGetValue(segment.Start, out Vector3 start)
+                if (bones[index] == null)
+                    continue;
+                if (standLegs && MediaPipeFbtLocomotion.IsLegBone(segment.Bone))
+                {
+                    targetWorld[index] = root.rotation * restRotations[index];
+                    driven[index] = true;
+                    continue;
+                }
+
+                if (!points.TryGetValue(segment.Start, out Vector3 start)
                     || !points.TryGetValue(segment.End, out Vector3 end))
                     continue;
                 Vector3 sourceDirection = end - start;
@@ -303,6 +309,51 @@ namespace VRCast.Tracking
 
         private static bool IsTorso(HumanBodyBones bone) => bone == HumanBodyBones.Hips
             || bone == HumanBodyBones.Spine || bone == HumanBodyBones.Chest || bone == HumanBodyBones.UpperChest;
+
+        private static Segment[] CreateSegments()
+        {
+            var segments = new List<Segment>
+            {
+                new Segment(HumanBodyBones.Hips, HumanBodyBones.Spine, "hips", "spine"),
+                new Segment(HumanBodyBones.Spine, HumanBodyBones.Chest, "spine", "chest"),
+                new Segment(HumanBodyBones.Chest, HumanBodyBones.UpperChest, "chest", "upper_chest"),
+                new Segment(HumanBodyBones.UpperChest, HumanBodyBones.Neck, "upper_chest", "neck"),
+                new Segment(HumanBodyBones.LeftShoulder, HumanBodyBones.LeftUpperArm, "upper_chest", "left_shoulder"),
+                new Segment(HumanBodyBones.RightShoulder, HumanBodyBones.RightUpperArm, "upper_chest", "right_shoulder"),
+                new Segment(HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm, "left_shoulder", "left_upper_arm"),
+                new Segment(HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm, "right_shoulder", "right_upper_arm"),
+                new Segment(HumanBodyBones.LeftLowerArm, HumanBodyBones.LeftHand, "left_upper_arm", "left_lower_arm"),
+                new Segment(HumanBodyBones.RightLowerArm, HumanBodyBones.RightHand, "right_upper_arm", "right_lower_arm"),
+                new Segment(HumanBodyBones.LeftHand, HumanBodyBones.LeftMiddleProximal, "left_lower_arm", "left_middle_proximal"),
+                new Segment(HumanBodyBones.RightHand, HumanBodyBones.RightMiddleProximal, "right_lower_arm", "right_middle_proximal"),
+                new Segment(HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg, "left_upper_leg", "left_lower_leg"),
+                new Segment(HumanBodyBones.RightUpperLeg, HumanBodyBones.RightLowerLeg, "right_upper_leg", "right_lower_leg"),
+                new Segment(HumanBodyBones.LeftLowerLeg, HumanBodyBones.LeftFoot, "left_lower_leg", "left_foot"),
+                new Segment(HumanBodyBones.RightLowerLeg, HumanBodyBones.RightFoot, "right_lower_leg", "right_foot"),
+                new Segment(HumanBodyBones.LeftFoot, HumanBodyBones.LeftToes, "left_foot", "left_toes"),
+                new Segment(HumanBodyBones.RightFoot, HumanBodyBones.RightToes, "right_foot", "right_toes"),
+            };
+            AddFingers(segments, "left", HumanBodyBones.LeftThumbProximal);
+            AddFingers(segments, "right", HumanBodyBones.RightThumbProximal);
+            return segments.ToArray();
+        }
+
+        private static void AddFingers(List<Segment> segments, string side, HumanBodyBones start)
+        {
+            string[] fingers = { "thumb", "index", "middle", "ring", "little" };
+            int bone = (int)start;
+            for (int finger = 0; finger < fingers.Length; finger++)
+            {
+                string prefix = side + "_" + fingers[finger];
+                segments.Add(new Segment((HumanBodyBones)bone, (HumanBodyBones)(bone + 1),
+                    prefix + "_proximal", prefix + "_intermediate"));
+                segments.Add(new Segment((HumanBodyBones)(bone + 1), (HumanBodyBones)(bone + 2),
+                    prefix + "_intermediate", prefix + "_distal"));
+                segments.Add(new Segment((HumanBodyBones)(bone + 2), HumanBodyBones.LastBone,
+                    prefix + "_distal", prefix + "_tip"));
+                bone += 3;
+            }
+        }
 
         private static void WriteClip(string path, List<FramePose> poses, Transform root, Transform[] bones)
         {

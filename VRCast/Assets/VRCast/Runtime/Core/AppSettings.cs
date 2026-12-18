@@ -529,6 +529,8 @@ namespace VRCast.Core
         public int experimentalFbtFps = 30;
         public float experimentalFbtUserHeight = 1.7f;
         public bool experimentalFbtOscEnabled;
+        // 足が映っていないとき、脚と足だけ読込時の直立へ戻す（既定 ON）
+        public bool experimentalFbtStandWhenFeetHidden = true;
 
         // この PC ごとのカメラ・Python・OSC の宛先と、身長合わせの結果（プリセットには入れない）
         public string experimentalFbtCamera = string.Empty;

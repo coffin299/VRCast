@@ -77,5 +77,13 @@ namespace VRCast.Tests
             Assert.That(offset.y, Is.EqualTo(-0.3f).Within(1e-5f));
             Assert.That(offset.z, Is.EqualTo(0.1f).Within(1e-5f));
         }
+
+        [Test]
+        public void IsLegBone_MatchesLegsAndFeet()
+        {
+            Assert.That(MediaPipeFbtLocomotion.IsLegBone(HumanBodyBones.LeftUpperLeg), Is.True);
+            Assert.That(MediaPipeFbtLocomotion.IsLegBone(HumanBodyBones.RightFoot), Is.True);
+            Assert.That(MediaPipeFbtLocomotion.IsLegBone(HumanBodyBones.LeftHand), Is.False);
+        }
     }
 }

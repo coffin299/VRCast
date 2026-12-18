@@ -7,34 +7,14 @@ Newest first. Each version is written in Japanese, then English.
 ■ 未リリース / Unreleased
 
 [日本語]
-- 全身トラッキングの本命を RTMW3D-X にした（モデルはアプリに含めず別途取得。CPU でも動かせる。MediaPipe は実験用に残した）
-- RTMW3D-X と学習データのライセンスを、全身トラッキング画面で確認できるようにした
-- 全身トラッキング画面に、RTMW3D-X はライセンスの問題から将来的に削除される可能性がある旨を小さく表示するようにした
-- 全身トラッキング画面に、カメラに全身が映るようにする案内を追加
-- 全身トラッキングで、足が映っていないときに腰が初期位置のまま動かない問題を修正
-- .anim生成タブで、作った.animを読み込み中のアバターで再生して確認できるプレビューを追加
-- .animプレビューで、大きな.anim（約 2 GB まで）を読めるようにした
-- 姿勢を見失ったとき、アバターの回転が直前の姿勢に残り続けないようにした
-- 再起動しても、取得済みのモデルを最初から取り直さないようにした
-- 全身トラッキングのタブを、トラッキングタブの下に追加した
-- 全身トラッキングと、トラッキングタブの方式を同時にオンにできないようにした
-- 動きのなめらかさを、全身トラッキングの設定と区切って、トラッカーの動作と同じまとまりに表示するようにした
+- 書き出しツール: 書き出し中のシェーダーコンパイルを短くし、書き出したファイルも小さくした（詳しくは書き出しツールの更新履歴。アプリで使う見た目はそのまま）
 - 実験的な全身トラッキングを実装した
+- 実験的な.anim生成を実装した
 
 [English]
-- Full-body tracking now uses RTMW3D-X as the main model (models download separately; CPU mode is available; MediaPipe remains as an experimental option)
-- Added license links for RTMW3D-X and its training data on the full-body tracking screen
-- Added a small note on the full-body tracking screen that RTMW3D-X may be removed later because of license issues
-- Added a reminder on the full-body tracking screen to keep the whole body in the camera view
-- Fixed full-body tracking leaving the hips at the rest pose when the feet were not visible
-- Added a preview in the .anim generation tab that plays a generated .anim on the loaded avatar
-- .anim preview now accepts large clips (up to about 2 GB)
-- Fixed the avatar keeping its last rotation after pose detection is lost
-- A finished model download is kept across restarts instead of starting over
-- Added a Full-body tracking tab under the Tracking tab
-- Full-body tracking and a Tracking-tab method can no longer be on at the same time
-- Grouped motion smoothing with tracker mode, separated from the full-body tracking settings
+- Converter: shader compiling during export is shorter, and exported files are smaller (see the converter changelog; the look in the app stays the same)
 - Implemented experimental full-body tracking
+- Implemented experimental .anim generation
 
 ■ 4.6.5 (2026-12-12)
 

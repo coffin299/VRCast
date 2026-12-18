@@ -15,30 +15,22 @@ namespace VRCast.Converter.Editor
         // 一時フォルダに保存するアセット名（Prefab と同じ bundle に入れる）
         public const string AssetFileName = "shader_variants.shadervariants";
 
-        // Built-in RP でアプリ側のライティングが使うことが多いキーワード（マテリアルのキーワードに足して候補にする）
-        // 全部の直積は爆発するので、よく使う組み合わせだけを重ねる
+        // VRCast の Built-in RP ライティングが実行時に使うキーワード
+        // （平行光源・影・ソフト影・ライトプローブ・頂点ライト。フォグ／ライトマップ／ポイントライトは使わない）
+        // 全部の直積は爆発するので、実際に使う組み合わせだけを重ねる
         private static readonly string[][] BuiltinOverlays =
         {
             Array.Empty<string>(),
             new[] { "DIRECTIONAL" },
             new[] { "DIRECTIONAL", "LIGHTPROBE_SH" },
             new[] { "DIRECTIONAL", "SHADOWS_SCREEN" },
+            new[] { "DIRECTIONAL", "SHADOWS_SCREEN", "SHADOWS_SOFT" },
             new[] { "DIRECTIONAL", "SHADOWS_SCREEN", "LIGHTPROBE_SH" },
+            new[] { "DIRECTIONAL", "SHADOWS_SCREEN", "SHADOWS_SOFT", "LIGHTPROBE_SH" },
             new[] { "DIRECTIONAL", "VERTEXLIGHT_ON" },
             new[] { "DIRECTIONAL", "LIGHTPROBE_SH", "VERTEXLIGHT_ON" },
-            new[] { "POINT" },
-            new[] { "POINT", "SHADOWS_CUBE" },
-            new[] { "SPOT" },
-            new[] { "SPOT", "SHADOWS_DEPTH" },
-            new[] { "FOG_LINEAR" },
-            new[] { "FOG_EXP" },
-            new[] { "FOG_EXP2" },
-            new[] { "DIRECTIONAL", "FOG_LINEAR" },
-            new[] { "DIRECTIONAL", "LIGHTPROBE_SH", "FOG_LINEAR" },
-            new[] { "DIRECTIONAL", "SHADOWS_SCREEN", "LIGHTPROBE_SH", "FOG_LINEAR" },
-            new[] { "INSTANCING_ON" },
-            new[] { "DIRECTIONAL", "INSTANCING_ON" },
-            new[] { "DIRECTIONAL", "LIGHTPROBE_SH", "INSTANCING_ON" },
+            new[] { "DIRECTIONAL", "SHADOWS_SCREEN", "VERTEXLIGHT_ON" },
+            new[] { "DIRECTIONAL", "SHADOWS_SCREEN", "LIGHTPROBE_SH", "VERTEXLIGHT_ON" },
         };
 
         public struct Result
