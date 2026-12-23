@@ -260,15 +260,25 @@ class RtmwEngine:
         for role, index in _BODY.items():
             output.append(self._joint(role, metric(index), scores[index], pixels[index]))
 
-        for side, start in (("left", 91), ("right", 112)):
-            wrist = start
-            if scores[wrist] < 0.2:
+        # WholeBody has two wrist estimates per side (body and hand). Do not
+        # use a hand-head offset or depth origin as an actual wrist bend.
+        wrist_radius = max(10.0, 0.45 * max(np.linalg.norm(pixels[5] - pixels[6]),
+                                             np.linalg.norm(shoulder_pixel - hips_pixel)))
+        for side, start, body_wrist in (("left", 91, 9), ("right", 112, 10)):
+            wrist_score = min(scores[start], scores[body_wrist])
+            if wrist_score < 0.25 or np.linalg.norm(pixels[start] - pixels[body_wrist]) > wrist_radius:
                 continue
+            correction = metric(body_wrist) - metric(start)
+            pixel_correction = pixels[body_wrist] - pixels[start]
             for finger, indexes in _FINGERS.items():
+                chain_score = wrist_score
                 for part, offset in zip(("proximal", "intermediate", "distal", "tip"), indexes):
                     index = start + offset
+                    # A fingertip by itself cannot orient the chain above a lost knuckle.
+                    chain_score = min(chain_score, scores[index])
                     output.append(self._joint(
-                        f"{side}_{finger}_{part}", metric(index), scores[index], pixels[index]))
+                        f"{side}_{finger}_{part}", metric(index) + correction,
+                        chain_score, pixels[index] + pixel_correction))
         return output
 
     @staticmethod

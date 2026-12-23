@@ -1,5 +1,6 @@
 """MediaPipe BlazePose GHUM 3D Heavy と Hand Landmarker のライブ推論。"""
 
+from itertools import product
 import time
 
 import numpy as np
@@ -195,56 +196,59 @@ class PoseEngine:
             output.append(self._joint(role, position, score, source_pixels[role]))
         return output, points, pixels, confidence
 
-    def _hands(self, hand_result, pose_points, pose_pixels, width, height):
-        normalized_hands = hand_result.hand_landmarks or []
-        world_hands = hand_result.hand_world_landmarks or []
-        count = min(len(normalized_hands), len(world_hands))
-        if count == 0:
+    def _hands(self, hand_result, pose_points, pose_pixels, pose_confidence, width, height):
+        # Match only complete detections, using anatomical body wrists (not selfie labels).
+        hands = [(image, world) for image, world in zip(hand_result.hand_landmarks or [],
+                                                       hand_result.hand_world_landmarks or [])
+                 if len(image) >= 21 and len(world) >= 21][:2]
+        if not hands:
             return []
 
-        wrists = {
-            "left": (pose_pixels[15], pose_points[15]),
-            "right": (pose_pixels[16], pose_points[16]),
-        }
-        hand_pixels = [
-            np.asarray([landmarks[0].x * width, landmarks[0].y * height], dtype=np.float32)
-            for landmarks in normalized_hands[:count]
-        ]
-        sides = self._assign_hand_sides(hand_result, hand_pixels, wrists)
+        def pixel(landmark):
+            return np.array([landmark.x * width, landmark.y * height], dtype=np.float32)
+
+        hand_pixels = [pixel(image[0]) for image, _ in hands]
+        wrists = {side: pose_pixels[index] for side, index in (("left", 15), ("right", 16))
+                  if pose_confidence[index] >= 0.25}
+        # A side-on subject can have a narrow shoulder span; use torso length as well.
+        torso = (pose_pixels[11] + pose_pixels[12] - pose_pixels[23] - pose_pixels[24]) * 0.5
+        radius = max(10.0, 0.45 * max(np.linalg.norm(pose_pixels[11] - pose_pixels[12]),
+                                      np.linalg.norm(torso)))
+        sides = self._assign_hand_sides(hand_pixels, wrists, radius)
         output = []
-        for hand_index, side in enumerate(sides):
-            if side not in wrists:
+        for (image, world), hand_pixel, side in zip(hands, hand_pixels, sides):
+            if side is None:
                 continue
-            world = world_hands[hand_index]
-            if len(world) < 21:
-                continue
-            wrist_position = wrists[side][1]
-            wrist_pixel = wrists[side][0]
-            pixels = normalized_hands[hand_index]
+            index = 15 if side == "left" else 16
+            # Hand world points use the hand centre as origin, not the wrist. Align
+            # both world and pixel offsets at the *same* pose wrist used by the arm.
+            world_wrist = self._camera_point(world[0])
             for finger, indexes in self.FINGERS.items():
-                for part, landmark_index in zip(("proximal", "intermediate", "distal", "tip"), indexes):
-                    point = wrist_position + self._camera_point(world[landmark_index])
-                    pixel = np.asarray([pixels[landmark_index].x * width, pixels[landmark_index].y * height], dtype=np.float32)
-                    confidence = 1.0
-                    output.append(self._joint(f"{side}_{finger}_{part}", point, confidence, pixel))
+                for part, j in zip(("proximal", "intermediate", "distal", "tip"), indexes):
+                    point = pose_points[index] + (self._camera_point(world[j]) - world_wrist)
+                    aligned_pixel = pose_pixels[index] + (pixel(image[j]) - hand_pixel)
+                    if np.all(np.isfinite(point)) and np.all(np.isfinite(aligned_pixel)):
+                        output.append(self._joint(f"{side}_{finger}_{part}", point,
+                                                  pose_confidence[index], aligned_pixel))
         return output
 
     @staticmethod
-    def _assign_hand_sides(result, hand_pixels, wrists):
-        """Body wrists disambiguate labels, including mirrored webcam input."""
-        count = len(hand_pixels)
-        left, right = wrists["left"][0], wrists["right"][0]
-        if count >= 2:
-            straight = np.linalg.norm(hand_pixels[0] - left) + np.linalg.norm(hand_pixels[1] - right)
-            crossed = np.linalg.norm(hand_pixels[0] - right) + np.linalg.norm(hand_pixels[1] - left)
-            return ["left", "right"] if straight <= crossed else ["right", "left"]
-        if count == 1:
-            return ["left" if np.linalg.norm(hand_pixels[0] - left) <= np.linalg.norm(hand_pixels[0] - right) else "right"]
-        labels = []
-        for categories in result.handedness:
-            name = categories[0].category_name.lower() if categories else ""
-            labels.append(name if name in ("left", "right") else "")
-        return labels
+    def _assign_hand_sides(hand_pixels, wrists, radius):
+        """Prefer the most valid pairs, then the closest. Withhold unresolved crossings."""
+        costs = [{side: float(np.linalg.norm(point - wrist)) for side, wrist in wrists.items()}
+                 for point in hand_pixels]
+        choices = [[None] + [side for side, d in distances.items() if d <= radius] for distances in costs]
+        options = []
+        for sides in product(*choices):
+            matches = [side for side in sides if side is not None]
+            if len(set(matches)) != len(matches):
+                continue
+            cost = sum(distances[side] for side, distances in zip(sides, costs) if side is not None)
+            options.append((-len(matches), cost, sides))
+        options.sort(key=lambda option: option[:2])
+        count, cost, best = options[0]
+        near = [sides for n, d, sides in options if n == count and d <= cost + radius * 0.15]
+        return [side if all(sides[i] == side for sides in near) else None for i, side in enumerate(best)]
 
     @staticmethod
     def _joint(role, position, confidence, pixel):
@@ -294,7 +298,7 @@ class PoseEngine:
                 self._first_hand = False
             hand_result = self._hand.detect_for_video(
                 self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=rgb), self._hand_timestamp)
-            joints.extend(self._hands(hand_result, pose_points, pose_pixels, width, height))
+            joints.extend(self._hands(hand_result, pose_points, pose_pixels, confidence, width, height))
 
         required = (confidence[11], confidence[12], confidence[23], confidence[24])
         skeleton_ok = min(required) >= 0.25

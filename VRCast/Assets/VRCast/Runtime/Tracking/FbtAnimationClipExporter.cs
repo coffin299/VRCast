@@ -64,16 +64,9 @@ namespace VRCast.Tracking
                 restDirections[(int)segment.Bone] = root.InverseTransformDirection(direction.normalized);
             }
 
-            Vector3 restHips = bones[(int)HumanBodyBones.Hips] != null
-                ? root.InverseTransformPoint(bones[(int)HumanBodyBones.Hips].position) : Vector3.zero;
-            Vector3 restLeftFoot = bones[(int)HumanBodyBones.LeftFoot] != null
-                ? root.InverseTransformPoint(bones[(int)HumanBodyBones.LeftFoot].position) : restHips;
-            Vector3 restRightFoot = bones[(int)HumanBodyBones.RightFoot] != null
-                ? root.InverseTransformPoint(bones[(int)HumanBodyBones.RightFoot].position) : restHips;
-            var plant = new MediaPipeFbtLocomotion.PlantState();
-            Vector2 hipPixelAnchor = Vector2.zero;
-            float hipZAnchor = 0f;
-            bool hasHipPixelAnchor = false;
+            var upperLimb = new FbtUpperLimb(root, bones);
+            var bindAcross = FbtTorsoMotion.Bind(root, bones);
+            var rootMotion = new MediaPipeFbtLocomotion.RootState();
             Vector3 restHipsLocal = bones[(int)HumanBodyBones.Hips] != null
                 ? bones[(int)HumanBodyBones.Hips].localPosition : Vector3.zero;
 
@@ -81,17 +74,19 @@ namespace VRCast.Tracking
             new FbtLandmarkSmoother().ApplyInPlace(smoothed);
 
             var keys = new List<FramePose>();
-            float firstTimestamp = -1f;
+            long firstTimestamp = -1, lastTimestamp = -1;
             for (int i = 0; i < smoothed.Count; i++)
             {
                 FbtFrame frame = smoothed[i];
                 if (frame == null || !frame.SkeletonOk || !FbtPacket.IsLandmarkModel(frame.Model))
                     continue;
-                float timestamp = Math.Max(0, frame.TimestampNs) / 1_000_000_000f;
-                if (firstTimestamp < 0f) firstTimestamp = timestamp;
-                FramePose pose = BuildPose(frame, timestamp - firstTimestamp, root, bones, restRotations,
-                    restDirections, userHeight, restHips, restLeftFoot, restRightFoot, restHipsLocal, ref plant,
-                    ref hipPixelAnchor, ref hipZAnchor, ref hasHipPixelAnchor, standWhenFeetHidden);
+                long timestamp = Math.Max(0L, frame.TimestampNs);
+                if (firstTimestamp < 0) firstTimestamp = timestamp;
+                if (lastTimestamp >= 0 && (timestamp < lastTimestamp || timestamp - lastTimestamp > 3000000000L))
+                    rootMotion = default;
+                lastTimestamp = timestamp;
+                FramePose pose = BuildPose(frame, (timestamp - firstTimestamp) / 1e9f, root, bones, restRotations,
+                    restDirections, upperLimb, userHeight, bindAcross, restHipsLocal, ref rootMotion, standWhenFeetHidden);
                 if (keys.Count > 0)
                 {
                     Quaternion[] previous = keys[keys.Count - 1].Rotations;
@@ -113,10 +108,8 @@ namespace VRCast.Tracking
         }
 
         private static FramePose BuildPose(FbtFrame frame, float time, Transform root, Transform[] bones,
-            Quaternion[] restRotations, Vector3[] restDirections, float userHeight, Vector3 restHips,
-            Vector3 restLeftFoot, Vector3 restRightFoot, Vector3 restHipsLocal,
-            ref MediaPipeFbtLocomotion.PlantState plant, ref Vector2 hipPixelAnchor, ref float hipZAnchor,
-            ref bool hasHipPixelAnchor, bool standWhenFeetHidden)
+            Quaternion[] restRotations, Vector3[] restDirections, FbtUpperLimb upperLimb, float userHeight, FbtTorsoMotion.Across bindAcross,
+            Vector3 restHipsLocal, ref MediaPipeFbtLocomotion.RootState rootMotion, bool standWhenFeetHidden)
         {
             var points = new Dictionary<string, Vector3>();
             var pixels = new Dictionary<string, Vector2>();
@@ -127,15 +120,6 @@ namespace VRCast.Tracking
                     points[joint.Role] = joint.Position;
                     pixels[joint.Role] = joint.Pixel;
                 }
-            }
-
-            Quaternion bodyYaw = Quaternion.identity;
-            if (points.TryGetValue("left_shoulder", out Vector3 left) && points.TryGetValue("right_shoulder", out Vector3 right))
-            {
-                Vector3 lateral = left - right;
-                lateral = new Vector3(-lateral.x, 0f, -lateral.z);
-                if (lateral.sqrMagnitude > 0.0025f)
-                    bodyYaw = Quaternion.FromToRotation(Vector3.forward, Vector3.Cross(Vector3.up, lateral.normalized).normalized);
             }
 
             bool head = pixels.TryGetValue("head", out Vector2 headPixel);
@@ -152,6 +136,8 @@ namespace VRCast.Tracking
             for (int i = 0; i < bones.Length; i++)
                 targetWorld[i] = root.rotation * restRotations[i];
 
+            float mpp = pixelHeight > 8f ? userHeight / pixelHeight : 0f;
+            var observedAcross = FbtTorsoMotion.Measure(points, pixels, mpp);
             bool standLegs = standWhenFeetHidden && !feetUsable;
             foreach (Segment segment in Segments)
             {
@@ -165,85 +151,32 @@ namespace VRCast.Tracking
                     continue;
                 }
 
-                if (!points.TryGetValue(segment.Start, out Vector3 start)
-                    || !points.TryGetValue(segment.End, out Vector3 end))
-                    continue;
-                Vector3 sourceDirection = end - start;
                 Vector3 restDirection = restDirections[index];
-                if (sourceDirection.sqrMagnitude < 1e-7f || restDirection.sqrMagnitude < 1e-7f)
+                if (restDirection.sqrMagnitude < 1e-7f
+                    || !FbtAxes.TryLandmarkOffset(segment.Start, segment.End, points, pixels, mpp, out Vector3 segmentOffset))
                     continue;
 
-                Vector3 targetDirection;
-                if (pixelHeight > 8f && pixels.TryGetValue(segment.Start, out Vector2 startPixel)
-                    && pixels.TryGetValue(segment.End, out Vector2 endPixel))
+                Vector3 targetDirection = segmentOffset.normalized;
+                if (upperLimb.TrySolve(segment.Bone, restDirection, targetDirection, root.rotation,
+                    targetWorld, driven, restRotations, points, pixels, mpp, out Quaternion arm))
                 {
-                    float metresPerPixel = userHeight / pixelHeight;
-                    targetDirection = new Vector3(-(endPixel.x - startPixel.x) * metresPerPixel,
-                        -(endPixel.y - startPixel.y) * metresPerPixel, -sourceDirection.z).normalized;
+                    targetWorld[index] = arm;
+                    driven[index] = true;
+                    continue;
                 }
-                else
-                {
-                    targetDirection = new Vector3(-sourceDirection.x, sourceDirection.y, -sourceDirection.z).normalized;
-                }
-
-                Quaternion torsoYaw = IsTorso(segment.Bone) ? bodyYaw : Quaternion.identity;
-                targetWorld[index] = root.rotation * torsoYaw * Quaternion.FromToRotation(restDirection, targetDirection)
-                    * restRotations[index];
+                Quaternion swing = FbtTorsoMotion.TrySolve(segment.Bone, bindAcross, observedAcross, restDirection,
+                    targetDirection, out Quaternion torso) ? torso : Quaternion.FromToRotation(restDirection, targetDirection);
+                targetWorld[index] = root.rotation * swing * restRotations[index];
                 driven[index] = true;
             }
 
             var localRotations = ResolveLocalRotations(root, bones, targetWorld, driven);
             Vector3 hipsPosition = restHipsLocal;
-            if (pixelHeight > 8f && hip && points.TryGetValue("hips", out Vector3 hipWorld))
+            if (MediaPipeFbtLocomotion.TryOffset(ref rootMotion, points, pixels, frame.InputHeight, pixelHeight,
+                userHeight, out Vector3 offset) && bones[(int)HumanBodyBones.Hips] != null)
             {
-                float mpp = userHeight / pixelHeight;
-                Vector3 offset = Vector3.zero;
-                bool hasOffset = false;
-                if (feetUsable)
-                {
-                    int support = MediaPipeFbtLocomotion.ChooseSupport(leftFoot, leftFootPixel, rightFoot, rightFootPixel,
-                        plant.HasPlant ? plant.Side : MediaPipeFbtLocomotion.SideNone);
-                    if (support != MediaPipeFbtLocomotion.SideNone)
-                    {
-                        string footRole = support == MediaPipeFbtLocomotion.SideLeft ? "left_foot" : "right_foot";
-                        Vector2 footPixel = support == MediaPipeFbtLocomotion.SideLeft ? leftFootPixel : rightFootPixel;
-                        if (points.TryGetValue(footRole, out Vector3 footWorld))
-                        {
-                            Vector3 footFromHip = MediaPipeFbtLocomotion.FootFromHip(hipsPixel, footPixel, hipWorld,
-                                footWorld, mpp);
-                            Vector3 restFoot = support == MediaPipeFbtLocomotion.SideLeft ? restLeftFoot : restRightFoot;
-                            Vector3 hipsRoot = MediaPipeFbtLocomotion.ResolveHips(ref plant, support, footFromHip,
-                                restFoot, restHips);
-                            offset = hipsRoot - restHips;
-                            hasOffset = true;
-                        }
-                    }
-                }
-
-                if (!hasOffset)
-                {
-                    // 書き出しでも、足が使えないフレームは腰画素の移動を使う
-                    MediaPipeFbtLocomotion.Reset(ref plant);
-                    if (!hasHipPixelAnchor)
-                    {
-                        hipPixelAnchor = hipsPixel;
-                        hipZAnchor = hipWorld.z;
-                        hasHipPixelAnchor = true;
-                    }
-
-                    offset = MediaPipeFbtLocomotion.HipPixelOffset(hipsPixel, hipPixelAnchor, hipWorld.z, hipZAnchor,
-                        mpp);
-                    hasOffset = true;
-                }
-
-                if (hasOffset)
-                {
-                    // ルート基準の差分をローカル位置へ（腰の親がルート直下なら一致）
-                    hipsPosition = restHipsLocal + (bones[(int)HumanBodyBones.Hips].parent != null
-                        ? bones[(int)HumanBodyBones.Hips].parent.InverseTransformVector(
-                            root.TransformVector(offset))
-                        : offset);
-                }
+                Transform parent = bones[(int)HumanBodyBones.Hips].parent;
+                hipsPosition += parent != null ? parent.InverseTransformVector(root.TransformVector(offset)) : offset;
             }
             return new FramePose(time, localRotations, hipsPosition);
         }
@@ -306,9 +239,6 @@ namespace VRCast.Tracking
             for (Transform node = transform; node != null && node != root; node = node.parent) depth++;
             return depth;
         }
-
-        private static bool IsTorso(HumanBodyBones bone) => bone == HumanBodyBones.Hips
-            || bone == HumanBodyBones.Spine || bone == HumanBodyBones.Chest || bone == HumanBodyBones.UpperChest;
 
         private static Segment[] CreateSegments()
         {
