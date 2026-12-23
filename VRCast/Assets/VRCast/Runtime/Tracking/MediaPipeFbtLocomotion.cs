@@ -110,6 +110,31 @@ namespace VRCast.Tracking
             return span > 1e-4f ? Mathf.Clamp01((now - currentArrival) / span) : 1f;
         }
 
+        // A local/capture clock mapping, not the gap between UDP arrivals. Late packets consume
+        // their blend budget in transit; a burst cannot schedule another whole frame of delay.
+        internal struct CaptureClock
+        {
+            private bool _started;
+            private long _origin, _last;
+            private double _offset;
+            public float BlendWindow(long captureNs, double arrival)
+            {
+                if (!_started || captureNs <= _last || captureNs - _last > 3000000000L)
+                {
+                    _started = true; _origin = _last = captureNs; _offset = arrival;
+                    return 0f;
+                }
+                double t = (captureNs - _origin) * 1e-9;
+                float dt = (float)((captureNs - _last) * 1e-9);
+                _last = captureNs;
+                double measured = arrival - t;
+                // Minimum recent transit time, with a slow drift allowance.
+                _offset = System.Math.Min(measured, _offset + .02 * dt);
+                double deadline = t + _offset + Mathf.Min(.035f, .75f * dt);
+                return Mathf.Clamp((float)(deadline - arrival), 0f, .035f);
+            }
+        }
+
         public static bool IsLegBone(HumanBodyBones bone)
         {
             return bone == HumanBodyBones.LeftUpperLeg || bone == HumanBodyBones.RightUpperLeg

@@ -65,6 +65,11 @@ namespace VRCast.UI
             GUILayout.BeginHorizontal();
             if (GUILayout.Button(Loc.T("Choose video", "動画を選択", "영상 선택", "选择视频", "選擇影片"), GUILayout.Height(30f)))
                 ChooseVideo();
+            if (GUILayout.Button(Loc.T("Pose replay", "姿勢リプレイ", "자세 리플레이", "姿态回放", "姿態重播"), GUILayout.Height(30f)))
+            {
+                string path = FileDialog.OpenFile("Pose replay", "JSON Lines", new[] { ".jsonl" }, _videoPath);
+                if (path != null) _videoPath = path;
+            }
             GUILayout.Label(string.IsNullOrEmpty(_videoPath) ? Loc.T("No video selected", "動画未選択", "영상 미선택", "未选择视频", "未選擇影片") : Path.GetFileName(_videoPath),
                 UiTheme.Current.Hint, GUILayout.ExpandWidth(true));
             GUILayout.EndHorizontal();
@@ -82,14 +87,15 @@ namespace VRCast.UI
             if (GUILayout.Toggle(_sampleFps == 30, "30 FPS", GUI.skin.button)) _sampleFps = 30;
             GUILayout.EndHorizontal();
 
+            bool replay = string.Equals(Path.GetExtension(_videoPath), ".jsonl", StringComparison.OrdinalIgnoreCase);
             bool working = _process != null;
-            GUI.enabled = ready && _sidecar != null && _sidecar.ModelFilesReady && !working
+            GUI.enabled = ready && (replay || (_sidecar != null && _sidecar.ModelFilesReady)) && !working
                 && !string.IsNullOrEmpty(_videoPath) && !string.IsNullOrEmpty(_outputPath);
             if (GUILayout.Button(working ? Loc.T("Analyzing video…", "動画を解析中…", "영상 분석 중…", "正在分析视频…", "正在分析影片…")
                     : Loc.T("Generate .anim", ".animを生成", ".anim 생성", "生成 .anim", "產生 .anim"), GUILayout.Height(34f)))
                 StartExport();
             GUI.enabled = true;
-            if (_sidecar != null && !_sidecar.ModelFilesReady)
+            if (!replay && _sidecar != null && !_sidecar.ModelFilesReady)
                 GuiControls.Hint(Loc.T("Download the full-body tracking models first.",
                     "先に全身トラッキングタブでモデルを取得してください。", "먼저 전신 트래킹 탭에서 모델을 받으세요.",
                     "请先在全身追踪页面下载模型。", "請先在全身追蹤頁面下載模型。"));
@@ -179,9 +185,15 @@ namespace VRCast.UI
 
         private void StartExport()
         {
+            StopPreview();
+            if (string.Equals(Path.GetExtension(_videoPath), ".jsonl", StringComparison.OrdinalIgnoreCase))
+            {
+                _targetAvatar = _session.Current;
+                BuildClip(_videoPath, true);
+                return;
+            }
             try
             {
-                StopPreview();
                 _temporaryJsonl = Path.Combine(Application.temporaryCachePath, "vrcast-animation-" + Guid.NewGuid().ToString("N") + ".jsonl");
                 _targetAvatar = _session.Current;
                 _progress = string.Empty;
@@ -225,10 +237,19 @@ namespace VRCast.UI
                 return;
             }
 
+            BuildClip(_temporaryJsonl, false);
+        }
+
+        private void BuildClip(string source, bool replay)
+        {
             try
             {
+                if (string.Equals(Path.GetFullPath(source), Path.GetFullPath(_outputPath), StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Choose a different output path.");
+                if (replay && new FileInfo(source).Length > 64L * 1024 * 1024)
+                    throw new IOException("Replay limit: 64 MiB per clip. Split the capture before importing it.");
                 var frames = new List<FbtFrame>();
-                using (var reader = new StreamReader(_temporaryJsonl, Encoding.UTF8))
+                using (var reader = new StreamReader(source, Encoding.UTF8))
                 {
                     string line;
                     while ((line = reader.ReadLine()) != null)
@@ -252,7 +273,7 @@ namespace VRCast.UI
             }
             finally
             {
-                CleanupTemporary();
+                if (!replay) CleanupTemporary();
                 _targetAvatar = null;
             }
         }

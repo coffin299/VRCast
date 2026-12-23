@@ -43,7 +43,9 @@ namespace VRCast.Tracking
         public FbtFrame Apply(FbtFrame source)
         {
             // 空や見失いは、次に映った姿勢をそのまま使う
-            if (source == null || !source.SkeletonOk || source.Joints == null)
+            // The sidecar already filtered the actor and projected the chains to fixed lengths.
+            // Filtering those joints independently again would violate the constraints.
+            if (source == null || source.HumanPoseSolved || !source.SkeletonOk || source.Joints == null)
             {
                 Reset();
                 return source;

@@ -133,7 +133,7 @@ namespace VRCast.Tracking
             float rightFootPixelY = 0f;
             foreach (FbtJoint joint in frame.Joints)
             {
-                if (!joint.Tracked)
+                if (!joint.Tracked || (frame.HumanPoseSolved && (joint.Inferred || joint.PixelMissing)))
                 {
                     continue;
                 }
@@ -501,7 +501,7 @@ namespace VRCast.Tracking
             // 受け取ったうち最新の 1 件だけ解釈する。古い番号はバッファが捨てる
             if (json != null && FbtPacket.TryParseFrame(json, out FbtFrame frame))
             {
-                // 生骨格・アバター・OSC が同じ平滑化済み姿勢を使う
+                // 新しいパケットは人体ソルバーの姿勢をそのまま共有。旧形式だけを平滑化する。
                 _poses.Push(_smoother.Apply(frame));
             }
         }

@@ -9,12 +9,14 @@ namespace VRCast.Tracking
     {
         public readonly Dictionary<string, Vector3> Points = new Dictionary<string, Vector3>();
         public readonly Dictionary<string, Vector2> Pixels = new Dictionary<string, Vector2>();
+        public readonly HashSet<string> Fallback = new HashSet<string>();
         private readonly Dictionary<string, string> _mirrorRoles = new Dictionary<string, string>();
 
         public void Read(FbtFrame frame, bool bodyMirror)
         {
             Points.Clear();
             Pixels.Clear();
+            Fallback.Clear();
             if (frame?.Joints == null) return;
             foreach (FbtJoint joint in frame.Joints)
             {
@@ -24,6 +26,9 @@ namespace VRCast.Tracking
                 Vector2 uv = joint.Pixel;
                 if (!Finite(p.x) || !Finite(p.y) || !Finite(p.z)) continue;
                 bool hasPixel = !joint.PixelMissing && Finite(uv.x) && Finite(uv.y);
+                // An inferred limb can orient the avatar, but cannot provide an image anchor.
+                if (frame.HumanPoseSolved && (joint.Inferred || (frame.InputWidth > 0 && (uv.x < 0 || uv.x >= frame.InputWidth))
+                    || (frame.InputHeight > 0 && (uv.y < 0 || uv.y >= frame.InputHeight)))) hasPixel = false;
                 if (bodyMirror)
                 {
                     // The ordinary avatar conversion already negates camera X. Reflect both observations
@@ -35,6 +40,7 @@ namespace VRCast.Tracking
                     if (w > 0) uv.x = uv.x < 0 ? w : uv.x >= w ? -1 : Mathf.Max(0f, w - 1f - uv.x);
                     else uv.x = -uv.x;
                 }
+                if (joint.PoseFallback) Fallback.Add(role);
                 Points[role] = p;
                 if (hasPixel) Pixels[role] = uv;
             }
