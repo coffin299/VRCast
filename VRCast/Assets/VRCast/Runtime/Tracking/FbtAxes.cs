@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace VRCast.Tracking
@@ -35,6 +36,21 @@ namespace VRCast.Tracking
         {
             // 親と子の両方を同じ基底で見るので、局所回転は共役で移す
             return Basis * camera * Basis;
+        }
+
+        // Avatar-root displacement; incoming world Y is already up, but pixel Y is down.
+        internal static bool TryLandmarkOffset(string a, string b, Dictionary<string, Vector3> points,
+            Dictionary<string, Vector2> pixels, float scale, out Vector3 offset)
+        {
+            offset = Vector3.zero;
+            if (!points.TryGetValue(a, out Vector3 from) || !points.TryGetValue(b, out Vector3 to))
+                return false;
+            Vector3 d = to - from;
+            if (scale > 0f && pixels.TryGetValue(a, out Vector2 p) && pixels.TryGetValue(b, out Vector2 q))
+                offset = new Vector3(-(q.x - p.x) * scale, -(q.y - p.y) * scale, -d.z);
+            else
+                offset = new Vector3(-d.x, d.y, -d.z);
+            return offset.sqrMagnitude > 1e-7f;
         }
     }
 }

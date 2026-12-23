@@ -28,6 +28,35 @@ namespace VRCast.Tracking
         // 腕を伸ばし切らない・畳み切らない余裕（長さに対する割合。肘の向きが定まらなくなるのを防ぐ）
         private const float ReachMargin = 0.001f;
 
+        // 手首の可動域（前腕に沿って伸ばした向きからの角度）。曲げ・反らし・横振りと、前腕まわりのひねり
+        // 腕の交差などで手の推定が崩れたときに、手首が人には無理な向きへ折れるのを防ぐ
+        private const float MaxWristBend = 80f;
+        private const float MaxWristTwist = 100f;
+
+        internal static Quaternion LimitWrist(Quaternion delta, Vector3 forearm)
+        {
+            // 向きが求められなければ角度だけ制限
+            if (forearm == Vector3.zero)
+            {
+                return Quaternion.RotateTowards(Quaternion.identity, delta, MaxWristBend);
+            }
+
+            // 前腕まわりのひねりと、それ以外の曲げに分ける（スイング・ツイスト分解）
+            Vector3 vector = new Vector3(delta.x, delta.y, delta.z);
+            Vector3 projected = Vector3.Project(vector, forearm);
+            var twist = new Quaternion(projected.x, projected.y, projected.z, delta.w);
+            float length = Mathf.Sqrt(twist.x * twist.x + twist.y * twist.y + twist.z * twist.z + twist.w * twist.w);
+
+            // ちょうど 180° 曲げた回転はひねりが定まらないため、ひねり無しとみなす
+            twist = length > 1e-6f ? Quaternion.Normalize(twist) : Quaternion.identity;
+            Quaternion bend = delta * Quaternion.Inverse(twist);
+
+            // それぞれを可動域に収めて組み直す
+            twist = Quaternion.RotateTowards(Quaternion.identity, twist, MaxWristTwist);
+            bend = Quaternion.RotateTowards(Quaternion.identity, bend, MaxWristBend);
+            return bend * twist;
+        }
+
         /// <summary>
         /// 手首と顔の距離（本人の m）から、顔を基準にする割合（0 = 肩基準、1 = 顔基準）を返す。
         /// </summary>

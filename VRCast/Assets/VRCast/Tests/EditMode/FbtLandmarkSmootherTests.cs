@@ -38,6 +38,43 @@ namespace VRCast.Tests
             Assert.That(again.Joints[0].Position.x, Is.EqualTo(1f).Within(1e-5f));
         }
 
+        [Test]
+        public void Apply_RecoveredFingerTracksTheFilteredMovingWristWithoutOldGesture()
+        {
+            var smoother = new FbtLandmarkSmoother();
+            var first = Hand(1, 0f, -.03f);  // finger points to the left
+            var hidden = Hand(2, .1f, 0f);  // wrist moves; fingers omitted
+            hidden.Joints = new[] { hidden.Joints[1] };
+            var recovered = Hand(3, .3f, .05f); // finger now points right
+            smoother.Apply(first);
+            smoother.Apply(hidden);
+            FbtJoint[] joints = smoother.Apply(recovered).Joints;
+            Assert.That(joints[1].Position.x, Is.LessThan(.3f));
+            Assert.That(joints[0].Position.x - joints[1].Position.x, Is.EqualTo(.05f).Within(1e-5f));
+            Assert.That(joints[0].Pixel.x - joints[1].Pixel.x, Is.EqualTo(5f).Within(1e-4f));
+        }
+
+        [Test]
+        public void Apply_FingersWithoutWristAreNotDriven()
+        {
+            var hand = Hand(1, .2f, .03f);
+            hand.Joints[1].Tracked = false;
+            Assert.That(new FbtLandmarkSmoother().Apply(hand).Joints[0].Tracked, Is.False);
+        }
+
+        private static FbtFrame Hand(int id, float wrist, float fingerOffset)
+        {
+            var frame = Frame(id, 1_000_000_000L + id * 33_000_000L, Vector3.zero, Vector2.zero);
+            frame.Joints = new[]
+            {
+                new FbtJoint { Role = "left_index_proximal", Tracked = true, Position = Vector3.right * (wrist + fingerOffset),
+                    Pixel = new Vector2((wrist + fingerOffset) * 100f, 0f) },
+                new FbtJoint { Role = "left_lower_arm", Tracked = true, Position = Vector3.right * wrist,
+                    Pixel = new Vector2(wrist * 100f, 0f) }
+            };
+            return frame;
+        }
+
         private static FbtFrame Frame(int id, long timestamp, Vector3 position, Vector2 pixel)
         {
             return new FbtFrame

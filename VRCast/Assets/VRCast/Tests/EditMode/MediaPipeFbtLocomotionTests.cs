@@ -1,81 +1,102 @@
+using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 using VRCast.Tracking;
 
 namespace VRCast.Tests
 {
-    /// <summary>
-    /// MediaPipe 全身の足接地ルート移動を検証する。
-    /// </summary>
     public class MediaPipeFbtLocomotionTests
     {
-        [Test]
-        public void ChooseSupport_PrefersLowerFoot()
+        private MediaPipeFbtLocomotion.RootState _state;
+        private Dictionary<string, Vector3> _world;
+        private Dictionary<string, Vector2> _pixels;
+
+        [SetUp]
+        public void Stand()
         {
-            int side = MediaPipeFbtLocomotion.ChooseSupport(true, new Vector2(0f, 100f), true, new Vector2(0f, 140f),
-                MediaPipeFbtLocomotion.SideNone);
-            Assert.That(side, Is.EqualTo(MediaPipeFbtLocomotion.SideRight));
+            _state = default;
+            _world = new Dictionary<string, Vector3> { ["hips"] = Vector3.zero,
+                ["left_foot"] = Vector3.zero, ["right_foot"] = Vector3.zero };
+            _pixels = new Dictionary<string, Vector2> { ["hips"] = new Vector2(200f, 200f),
+                ["head"] = new Vector2(200f, 100f), ["left_foot"] = new Vector2(210f, 300f),
+                ["right_foot"] = new Vector2(190f, 300f) };
+        }
+
+        private Vector3 Sample(float pixelHeight = 200f)
+        {
+            Assert.That(MediaPipeFbtLocomotion.TryOffset(ref _state, _world, _pixels, 400, pixelHeight, 2f,
+                out Vector3 offset), Is.True);
+            return offset;
         }
 
         [Test]
-        public void ChooseSupport_KeepsSideWithinHysteresis()
+        public void ImageTranslationIsNotCancelledByEqualFootTranslation()
         {
-            int side = MediaPipeFbtLocomotion.ChooseSupport(true, new Vector2(0f, 100f), true, new Vector2(0f, 105f),
-                MediaPipeFbtLocomotion.SideLeft);
-            Assert.That(side, Is.EqualTo(MediaPipeFbtLocomotion.SideLeft));
+            Assert.That(Sample(), Is.EqualTo(Vector3.zero));
+            _pixels["hips"] += new Vector2(20f, 0f);
+            _pixels["left_foot"] += new Vector2(20f, 0f);
+            _pixels["right_foot"] += new Vector2(20f, 0f);
+            Assert.That(Sample().x, Is.EqualTo(-0.2f).Within(0.0001f));
         }
 
         [Test]
-        public void ResolveHips_AdvancesPlantOnSupportSwitch()
+        public void CrouchKeepsInitialScaleEvenWithHeadOrFeetUnavailable()
         {
-            var plant = new MediaPipeFbtLocomotion.PlantState();
-            Vector3 restHips = new Vector3(0f, 1f, 0f);
-            Vector3 restLeft = new Vector3(-0.1f, 0f, 0f);
-            Vector3 restRight = new Vector3(0.1f, 0f, 0f);
-
-            // 左足接地で開始（腰は接地点の真上）
-            Vector3 leftFromHip = new Vector3(-0.1f, -1f, 0f);
-            Vector3 hips = MediaPipeFbtLocomotion.ResolveHips(ref plant, MediaPipeFbtLocomotion.SideLeft, leftFromHip,
-                restLeft, restHips);
-            Assert.That(hips.y, Is.EqualTo(1f).Within(1e-4f));
-            Assert.That(plant.Side, Is.EqualTo(MediaPipeFbtLocomotion.SideLeft));
-
-            // 右足へ一歩（腰からの右足が右前）
-            Vector3 rightFromHip = new Vector3(0.2f, -1f, 0.3f);
-            Vector3 stepped = MediaPipeFbtLocomotion.ResolveHips(ref plant, MediaPipeFbtLocomotion.SideRight,
-                rightFromHip, restRight, restHips);
-            Assert.That(plant.Side, Is.EqualTo(MediaPipeFbtLocomotion.SideRight));
-            Assert.That(stepped.z, Is.GreaterThan(hips.z));
+            Sample();
+            _pixels.Remove("left_foot");
+            _pixels.Remove("right_foot");
+            _pixels["hips"] += new Vector2(0f, 25f);
+            Assert.That(Sample(170f).y, Is.EqualTo(-0.25f).Within(0.0001f));
+            _pixels.Remove("head");
+            Assert.That(Sample(0f).y, Is.EqualTo(-0.25f).Within(0.0001f));
         }
 
         [Test]
-        public void FootFromHip_UsesImageAxes()
+        public void SupportSwitchLossAndReacquisitionDoNotResetDepth()
         {
-            Vector3 delta = MediaPipeFbtLocomotion.FootFromHip(new Vector2(100f, 50f), new Vector2(120f, 150f),
-                Vector3.zero, new Vector3(0.1f, -0.5f, -0.2f), 0.01f);
-            Assert.That(delta.x, Is.EqualTo(-0.2f).Within(1e-5f));
-            Assert.That(delta.y, Is.EqualTo(-1f).Within(1e-5f));
-            Assert.That(delta.z, Is.EqualTo(0.2f).Within(1e-5f));
+            Sample();
+            _world["left_foot"] = new Vector3(0f, 0f, 0.12f);
+            Assert.That(Sample().z, Is.EqualTo(0.12f).Within(0.0001f));
+            _pixels["left_foot"] = new Vector2(210f, 240f); // Right takes support.
+            _world["right_foot"] = new Vector3(0f, 0f, -0.4f);
+            Assert.That(Sample().z, Is.EqualTo(0.12f).Within(0.0001f));
+            _pixels.Remove("left_foot");
+            _pixels.Remove("right_foot");
+            _world["hips"] = Vector3.forward;
+            Assert.That(Sample().z, Is.EqualTo(0.12f).Within(0.0001f));
+            _pixels["right_foot"] = new Vector2(190f, 300f);
+            Assert.That(Sample().z, Is.EqualTo(0.12f).Within(0.0001f));
         }
 
         [Test]
-        public void FeetUsable_RejectsFeetAtBottomWithoutLegs()
+        public void ImageSpikeIsBoundedAndNewSessionReanchors()
         {
-            // 腰が画面下端付近で、足が腰のすぐ下しか無いときは支持足にしない
-            bool usable = MediaPipeFbtLocomotion.FeetUsable(
-                true, new Vector2(628f, 708f), true, new Vector2(640f, 220f),
-                true, new Vector2(600f, 716f), true, new Vector2(656f, 718f), 720);
-            Assert.That(usable, Is.False);
+            Sample();
+            _pixels["hips"] = new Vector2(10000f, 200f);
+            Assert.That(Sample().magnitude, Is.EqualTo(MediaPipeFbtLocomotion.MaxStepPerFrame).Within(0.0001f));
+            for (int i = 0; i < 20; i++) Sample();
+            Assert.That(Sample().magnitude, Is.EqualTo(MediaPipeFbtLocomotion.MaxTravel).Within(0.0001f));
+            _state = default;
+            Assert.That(Sample(), Is.EqualTo(Vector3.zero));
         }
 
         [Test]
-        public void HipPixelOffset_MovesWithHipPixels()
+        public void FootQualityIsCheckedSeparately()
         {
-            Vector3 offset = MediaPipeFbtLocomotion.HipPixelOffset(
-                new Vector2(140f, 80f), new Vector2(100f, 50f), 0.2f, 0.1f, 0.01f);
-            Assert.That(offset.x, Is.EqualTo(-0.4f).Within(1e-5f));
-            Assert.That(offset.y, Is.EqualTo(-0.3f).Within(1e-5f));
-            Assert.That(offset.z, Is.EqualTo(0.1f).Within(1e-5f));
+            float height = MediaPipeFbtLocomotion.EstimateBodyPixelHeight(true, new Vector2(0, 100),
+                true, new Vector2(0, 200), true, new Vector2(0, 300), true, new Vector2(0, 499), 400);
+            Assert.That(height, Is.EqualTo(200f));
+            Assert.That(MediaPipeFbtLocomotion.FeetUsable(true, new Vector2(0f, 708f), true, new Vector2(0f, 220f),
+                true, new Vector2(0f, 716f), true, new Vector2(0f, 718f), 720), Is.False);
+        }
+
+        [Test]
+        public void ChooseSupportKeepsFootUntilHysteresisIsExceeded()
+        {
+            Assert.That(MediaPipeFbtLocomotion.ChooseSupport(true, new Vector2(0, 100), true, new Vector2(0, 105),
+                MediaPipeFbtLocomotion.SideLeft), Is.EqualTo(MediaPipeFbtLocomotion.SideLeft));
+            Assert.That(MediaPipeFbtLocomotion.ChooseSupport(true, new Vector2(0, 100), true, new Vector2(0, 140),
+                MediaPipeFbtLocomotion.SideLeft), Is.EqualTo(MediaPipeFbtLocomotion.SideRight));
         }
 
         [Test]
@@ -84,6 +105,15 @@ namespace VRCast.Tests
             Assert.That(MediaPipeFbtLocomotion.IsLegBone(HumanBodyBones.LeftUpperLeg), Is.True);
             Assert.That(MediaPipeFbtLocomotion.IsLegBone(HumanBodyBones.RightFoot), Is.True);
             Assert.That(MediaPipeFbtLocomotion.IsLegBone(HumanBodyBones.LeftHand), Is.False);
+        }
+
+        [Test]
+        public void InterpolationBeginsAtArrivalAndProgressesDuringTheNextInterval()
+        {
+            Assert.That(MediaPipeFbtLocomotion.InterpolationAlpha(1.1f, 1f, 1.1f), Is.EqualTo(0f));
+            Assert.That(MediaPipeFbtLocomotion.InterpolationAlpha(1.15f, 1f, 1.1f), Is.EqualTo(0.5f).Within(0.0001f));
+            Assert.That(MediaPipeFbtLocomotion.InterpolationAlpha(1.25f, 1f, 1.1f), Is.EqualTo(1f));
+            Assert.That(MediaPipeFbtLocomotion.InterpolationAlpha(2f, 2f, 2f), Is.EqualTo(1f));
         }
     }
 }

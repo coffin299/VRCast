@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -19,6 +20,9 @@ namespace VRCast.Tracking
 
         private readonly Dictionary<string, FbtVectorSmoother> _positions = new Dictionary<string, FbtVectorSmoother>();
         private readonly Dictionary<string, FbtVectorSmoother> _pixels = new Dictionary<string, FbtVectorSmoother>();
+        // A missing hand is commonly omitted entirely rather than sent as "lost".
+        private HashSet<string> _previousRoles = new HashSet<string>();
+        private HashSet<string> _currentRoles = new HashSet<string>();
         private long _lastTimestampNs;
         private int _lastFrameId = -1;
 
@@ -27,6 +31,8 @@ namespace VRCast.Tracking
         {
             _positions.Clear();
             _pixels.Clear();
+            _previousRoles.Clear();
+            _currentRoles.Clear();
             _lastTimestampNs = 0;
             _lastFrameId = -1;
         }
@@ -57,29 +63,53 @@ namespace VRCast.Tracking
             }
 
             var joints = new FbtJoint[source.Joints.Length];
-            for (int i = 0; i < source.Joints.Length; i++)
+            bool landmark = FbtPacket.IsLandmarkModel(source.Model);
+            int left = -1, right = -1;
+            for (int i = 0; i < joints.Length; i++)
             {
                 FbtJoint joint = source.Joints[i];
-                if (!joint.Tracked || string.IsNullOrEmpty(joint.Role))
-                {
-                    // 外れた関節は次に映ったとき、前の位置へ引きずらない
-                    if (!string.IsNullOrEmpty(joint.Role))
-                    {
-                        _positions.Remove(joint.Role);
-                        _pixels.Remove(joint.Role);
-                    }
-
-                    joints[i] = joint;
-                    continue;
-                }
-
-                FbtVectorSmoother positionFilter = FilterOf(_positions, joint.Role);
-                FbtVectorSmoother pixelFilter = FilterOf(_pixels, joint.Role);
-                joint.Position = positionFilter.Filter(joint.Position, dt, PositionCutoff, PositionBeta);
-                Vector3 pixel = pixelFilter.Filter(new Vector3(joint.Pixel.x, joint.Pixel.y, 0f), dt, PixelCutoff, PixelBeta);
-                joint.Pixel = new Vector2(pixel.x, pixel.y);
                 joints[i] = joint;
+                if (!joint.Tracked || string.IsNullOrEmpty(joint.Role)) continue;
+                if (landmark && IsFinger(joint.Role)) continue;
+                joints[i] = Filter(joint, dt);
+                if (joint.Role == "left_lower_arm") left = i;
+                if (joint.Role == "right_lower_arm") right = i;
             }
+
+            // Track gestures relative to the wrist. A returning finger and a
+            // continuously filtered moving wrist must not come from different poses.
+            if (landmark)
+            {
+                for (int i = 0; i < joints.Length; i++)
+                {
+                    FbtJoint joint = joints[i];
+                    if (!joint.Tracked || string.IsNullOrEmpty(joint.Role) || !IsFinger(joint.Role)) continue;
+                    int wrist = joint.Role.StartsWith("left_", StringComparison.Ordinal) ? left : right;
+                    if (wrist >= 0)
+                    {
+                        joint.Position -= source.Joints[wrist].Position;
+                        joint.Pixel -= source.Joints[wrist].Pixel;
+                        joint = Filter(joint, dt);
+                        joint.Position += joints[wrist].Position;
+                        joint.Pixel += joints[wrist].Pixel;
+                    }
+                    else joint.Tracked = false;
+                    joints[i] = joint;
+                }
+            }
+
+            foreach (string role in _previousRoles)
+            {
+                if (!_currentRoles.Contains(role))
+                {
+                    _positions.Remove(role);
+                    _pixels.Remove(role);
+                }
+            }
+            HashSet<string> swap = _previousRoles;
+            _previousRoles = _currentRoles;
+            _currentRoles = swap;
+            _currentRoles.Clear();
 
             _lastTimestampNs = source.TimestampNs;
             _lastFrameId = source.FrameId;
@@ -109,6 +139,24 @@ namespace VRCast.Tracking
             {
                 frames[i] = Apply(frames[i]);
             }
+        }
+
+        private static bool IsFinger(string role)
+        {
+            return role.EndsWith("_proximal", StringComparison.Ordinal)
+                || role.EndsWith("_intermediate", StringComparison.Ordinal)
+                || role.EndsWith("_distal", StringComparison.Ordinal)
+                || role.EndsWith("_tip", StringComparison.Ordinal);
+        }
+
+        private FbtJoint Filter(FbtJoint joint, float dt)
+        {
+            _currentRoles.Add(joint.Role);
+            joint.Position = FilterOf(_positions, joint.Role).Filter(joint.Position, dt, PositionCutoff, PositionBeta);
+            Vector3 pixel = FilterOf(_pixels, joint.Role).Filter(new Vector3(joint.Pixel.x, joint.Pixel.y, 0f), dt,
+                PixelCutoff, PixelBeta);
+            joint.Pixel = new Vector2(pixel.x, pixel.y);
+            return joint;
         }
 
         private static FbtVectorSmoother FilterOf(Dictionary<string, FbtVectorSmoother> filters, string role)
