@@ -1868,6 +1868,12 @@ namespace VRCast.UI
                 _settings.experimentalFbtStandWhenFeetHidden,
                 Loc.T("Stand the legs when the feet are hidden", "足が見えないときは足を直立させる",
                     "발이 보이지 않으면 다리를 곧게 세우기", "脚不可见时让腿保持直立", "腳不可見時讓腿保持直立"));
+            GuiControls.Hint(Loc.T(
+                "The avatar and generated .anim use Mirror and Swap body left / right from Tracking. The raw skeleton and OSC keep the camera's sides.",
+                "アバターと生成する .anim の左右は、トラッキングタブの「ミラー」「身体の左右を入れ替える」で切り替えます。生骨格と OSC の左右は変わりません。",
+                "아바타와 생성된 .anim의 좌우는 트래킹 탭의 미러 및 몸 좌우 바꾸기 설정을 따릅니다. 원본 골격과 OSC의 좌우는 바뀌지 않습니다.",
+                "虚拟形象和生成的 .anim 使用跟踪页中的镜像和身体左右互换设置。原始骨架和 OSC 的左右不变。",
+                "虛擬形象和產生的 .anim 使用追蹤頁中的鏡像和身體左右互換設定。原始骨架和 OSC 的左右不變。"));
             _settings.experimentalFbtOscEnabled = GUILayout.Toggle(
                 _settings.experimentalFbtOscEnabled,
                 Loc.T("Send 8 trackers to VRChat (OSC)", "VRChat へ 8 点を送る（OSC）",

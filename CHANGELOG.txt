@@ -7,11 +7,13 @@ Newest first. Each version is written in Japanese, then English.
 ■ 未リリース / Unreleased
 
 [日本語]
+- 全身トラッキングで膝が逆に折れたり、片脚が隠れると反対の脚まで崩れたりする問題を修正。腕と脚のミラー設定をアバターと動画から作る .anim の両方に反映
 - 書き出しツール: 書き出し中のシェーダーコンパイルを短くし、書き出したファイルも小さくした（詳しくは書き出しツールの更新履歴。アプリで使う見た目はそのまま）
 - 実験的な全身トラッキングを実装した
 - 実験的な.anim生成を実装した
 
 [English]
+- Fixed backward knee bends and one hidden leg disrupting the other in full-body tracking. The avatar and exported .anim clips now both follow the body mirror setting for arms and legs.
 - Converter: shader compiling during export is shorter, and exported files are smaller (see the converter changelog; the look in the app stays the same)
 - Implemented experimental full-body tracking
 - Implemented experimental .anim generation

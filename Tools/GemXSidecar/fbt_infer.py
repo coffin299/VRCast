@@ -127,21 +127,27 @@ class PoseEngine:
     @staticmethod
     def _visibility(landmark):
         try:
-            return float(np.clip(landmark.visibility, 0.0, 1.0))
-        except (AttributeError, TypeError, ValueError):
-            return 1.0
+            scores = [value for value in (getattr(landmark, "visibility", None),
+                                          getattr(landmark, "presence", None)) if value is not None]
+            return float(np.clip(min(scores), 0.0, 1.0)) if scores and np.all(np.isfinite(scores)) else 0.0
+        except (TypeError, ValueError):
+            return 0.0
 
     @staticmethod
     def _midpoint(points, first, second):
         return (points[first] + points[second]) * 0.5
 
     def _body_joints(self, pose_world, pose_image, width, height):
-        points = [self._camera_point(landmark) for landmark in pose_world]
-        pixels = [
-            np.asarray([landmark.x * width, landmark.y * height], dtype=np.float32)
-            for landmark in pose_image
-        ]
-        confidence = [self._visibility(landmark) for landmark in pose_image]
+        points = np.array([self._camera_point(landmark) for landmark in pose_world])
+        pixels = np.array([(landmark.x * width, landmark.y * height) for landmark in pose_image], dtype=np.float32)
+        confidence = np.array([self._visibility(landmark) for landmark in pose_image])
+        # BlazePose can return plausible world coordinates for ankles outside
+        # the camera. Predictions there must not drive or plant an avatar foot.
+        finite = np.isfinite(points).all(axis=1) & np.isfinite(pixels).all(axis=1)
+        inside = np.all((pixels >= 0) & (pixels < (width, height)), axis=1)
+        confidence[~(finite & inside)] = 0.0
+        points[~finite] = 0.0
+        pixels[~finite] = 0.0  # even lost observations must serialize as ordinary JSON
 
         hips = self._midpoint(points, 23, 24)
         shoulders = self._midpoint(points, 11, 12)
@@ -285,7 +291,8 @@ class PoseEngine:
         pose_result = self._pose.detect_for_video(
             self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=rgb), self._pose_timestamp)
         pose_ms = (time.perf_counter() - started) * 1000.0
-        if not pose_result.pose_world_landmarks or not pose_result.pose_landmarks:
+        if (not pose_result.pose_world_landmarks or not pose_result.pose_landmarks
+                or len(pose_result.pose_world_landmarks[0]) != 33 or len(pose_result.pose_landmarks[0]) != 33):
             self.initializing = False
             return [], False, []
 
@@ -301,7 +308,7 @@ class PoseEngine:
             joints.extend(self._hands(hand_result, pose_points, pose_pixels, confidence, width, height))
 
         required = (confidence[11], confidence[12], confidence[23], confidence[24])
-        skeleton_ok = min(required) >= 0.25
+        skeleton_ok = bool(min(required) >= 0.25)
         self.initializing = False
         if measure_pose:
             self._report(f"First frame: BlazePose + hands finished ({pose_ms:.0f} ms Pose)")

@@ -175,30 +175,44 @@ namespace VRCast.Tracking
 
         private static FbtJoint Convert(FbtJointMessage message, bool mediaPipe)
         {
+            if (message == null) return default;
             // 配列が欠けていれば、その関節は位置も回転も使わない
-            Vector3 sourcePosition = message.position != null && message.position.Length >= 3
+            bool hasPosition = HasFinite(message.position, 3);
+            bool hasPixel = HasFinite(message.pixel, 2);
+            Vector3 sourcePosition = hasPosition
                 ? new Vector3(message.position[0], message.position[1], message.position[2])
                 : Vector3.zero;
-            Vector3 position = message.position != null && message.position.Length >= 3
+            Vector3 position = hasPosition
                 ? mediaPipe ? FbtAxes.ToUnityMediaPipePosition(sourcePosition) : FbtAxes.ToUnityPosition(sourcePosition)
                 : Vector3.zero;
-            Quaternion rotation = message.rotation != null && message.rotation.Length >= 4
+            Quaternion rotation = HasFinite(message.rotation, 4)
                 ? FbtAxes.ToUnityRotation(new Quaternion(
                     message.rotation[0], message.rotation[1], message.rotation[2], message.rotation[3]))
                 : Quaternion.identity;
-            Vector2 pixel = message.pixel != null && message.pixel.Length >= 2
+            Vector2 pixel = hasPixel
                 ? new Vector2(message.pixel[0], message.pixel[1])
                 : Vector2.zero;
-            bool tracked = message.tracking_state == "tracked" && message.confidence >= 0.25f && !string.IsNullOrEmpty(message.role);
+            bool tracked = message.tracking_state == "tracked" && message.confidence >= 0.25f
+                && !float.IsInfinity(message.confidence) && !string.IsNullOrEmpty(message.role)
+                && (!mediaPipe || hasPosition);
             return new FbtJoint
             {
                 Role = message.role ?? string.Empty,
                 Position = position,
                 Pixel = pixel,
+                PixelMissing = !hasPixel,
                 Rotation = rotation,
                 Confidence = message.confidence,
                 Tracked = tracked,
             };
+        }
+
+        private static bool HasFinite(float[] values, int count)
+        {
+            if (values == null || values.Length < count) return false;
+            for (int i = 0; i < count; i++)
+                if (float.IsNaN(values[i]) || float.IsInfinity(values[i])) return false;
+            return true;
         }
     }
 }

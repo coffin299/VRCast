@@ -243,7 +243,7 @@ Unity の型名との衝突を避けるため、フォルダ・名前空間は�
 | `FbtAnimationClipExporter` | 全身ランドマークの姿勢フレーム列を平滑化してから、アバターのボーンパス付き `m_LocalRotation` / `m_LocalPosition`（`m_EditorCurves`）のテキスト `.anim` として書き出す（Unity へ再インポート可能な形。腰の平行移動は `MediaPipeFbtLocomotion` と同じ支持足接地。手と指も含める。足が見えないときは設定に従い脚を直立させる） |
 | `FbtLandmarkSmoother` | 全身ランドマークの位置と画素を One Euro で平滑化する。受信フレームは生骨格・アバター・OSC が同じ結果を使い、`.anim` 書き出しでも同じ処理を通す |
 | `MediaPipeFbtLocomotion` | 全身ランドマークのルート移動。推定座標は腰中心で部屋の平行移動を持たないため、画像で下側の足を支持足にし、その足を接地点に固定して腰を相対位置で置く。支持足が替わると接地点を一歩進め、フレームあたり・総移動に上限を付ける。足が画面外・脚が短すぎるときは、最初の腰画素からの移動で腰を置く |
-| `MediaPipeFbtRetargeter` | RTMW3D-X / MediaPipe の全身ランドマークを Humanoid へ当てる（実行順 -87）。体・手・指のセグメント方向からボーン回転を解き、腰は `MediaPipeFbtLocomotion` の足接地。足が見えず設定が ON なら脚だけ読込時の直立へ戻す。推論フレームが届くたびに前フレームとの到着時刻で回転・腰を補間し、その後 One Euro で軽く平滑化する。途絶で接地点と補間サンプルを捨てる |
+| `MediaPipeFbtRetargeter` | RTMW3D-X / MediaPipe の全身ランドマークを Humanoid へ当てる（実行順 -87）。`FbtLandmarkRig` を動画の .anim 書き出しと共用。アバター側のみ `FbtAvatarLandmarks` が身体のミラー設定を解決し、`FbtLimbChain` がアバターの骨長、胴体の向き、観測した肘・膝を使って両腕・両脚の関節を二本一組で解く。片足だけ見失っても反対側は継続。骨の向きには同じ 3D 空間の点を使い、画素は見切れの判別と腰の平行移動に使う。推論フレームが届くたびに前フレームとの到着時刻で回転・腰を補間し、その後 One Euro で軽く平滑化する。途絶で接地点と補間サンプルを捨てる |
 | `ParticleSection` | Objects タブのパーティクルのカード（まとまりごとの ON/OFF・すべて ON / OFF・名前の変更とパス。`AppSettings.SetParticleToggles` へ記録）。パーティクルの無いアバターでは出さない |
 | `ExpressionSection` | Face & expressions タブの表情のカード（表情ごとに 1 行で「表情ボタン・キーの割り当てボタン（押すと割り当て待ち、Esc でやめる）・リセット」。割り当てはアバターごとに `AppSettings.SetExpressionHotkeys` へ記録。リセットのショートカットキーと同じなら行の下に警告）。表情ボタンは固定中の表情を押し直すと自動検出へ戻し、固定中は「自動検出に戻す」を出す。ブレンドシェイプの無い追加ボーンがあるときは同じカードに「ボーンの動き」の切り替えを出す（表情が無いアバターでも出す） |
 | `ExpressionHotkey` | アバターごとの表情のショートカットキー（プリセット名・Windows の仮想キー番号・Ctrl / Alt / Shift。ニュートラルは `<neutral>`） |

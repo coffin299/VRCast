@@ -27,39 +27,21 @@ namespace VRCast.Tests
             Assert.That(Quaternion.Angle(result, fallback), Is.LessThan(.1f));
         }
 
-        [Test]
-        public void ElbowBendPlane_RollsUpperArmOnlyWhenObservable()
-        {
-            Quaternion turn = Quaternion.AngleAxis(60f, Vector3.left);
-            Quaternion bent = FbtUpperLimb.AlignElbow(Quaternion.identity, Vector3.left,
-                Vector3.forward, turn * Vector3.forward);
-            Assert.That(Quaternion.Angle(bent, turn), Is.LessThan(.1f));
-            Quaternion straight = FbtUpperLimb.AlignElbow(Quaternion.identity, Vector3.left,
-                Vector3.forward, Vector3.left + .02f * Vector3.up);
-            Assert.That(Quaternion.Angle(straight, Quaternion.identity), Is.LessThan(.1f));
-        }
-
         [TestCase(-1f)]
         [TestCase(1f)]
-        public void PixelAndWorldArmOffsets_UseSameAvatarAxes(float side)
+        public void ModelOffsets_UseAvatarAxesExactlyOnce(float side)
         {
             var points = new Dictionary<string, Vector3>
             {
                 ["elbow"] = Vector3.zero, ["wrist"] = new Vector3(.2f * side, .1f, -.3f),
             };
-            var pixels = new Dictionary<string, Vector2>
-            {
-                ["elbow"] = new Vector2(80f, 60f), ["wrist"] = new Vector2(80f + 20f * side, 50f),
-            };
-            Assert.That(FbtAxes.TryLandmarkOffset("elbow", "wrist", points, pixels, .01f, out Vector3 fromPixels));
-            Assert.That(FbtAxes.TryLandmarkOffset("elbow", "wrist", points, pixels, 0f, out Vector3 fromWorld));
-            Assert.That(Vector3.Distance(fromPixels, fromWorld), Is.LessThan(1e-5f));
-            Assert.That(Vector3.Distance(fromPixels, new Vector3(-.2f * side, .1f, .3f)), Is.LessThan(1e-5f));
+            Assert.That(FbtAxes.TryLandmarkOffset("elbow", "wrist", points, out Vector3 fromWorld));
+            Assert.That(Vector3.Distance(fromWorld, new Vector3(-.2f * side, .1f, .3f)), Is.LessThan(1e-5f));
         }
 
         [TestCase(0f)]
         [TestCase(37f)]
-        public void FingerInheritsParentRoll_InLiveOrExportSpace(float rootYaw)
+        public void FingerInheritsParentRoll_WithArbitraryRootRelativeHeading(float rootYaw)
         {
             int n = (int)HumanBodyBones.LastBone;
             var solver = new FbtUpperLimb(null, new Transform[n]); // missing optional bind landmarks
@@ -74,9 +56,8 @@ namespace VRCast.Tests
             binds[hand] = Quaternion.AngleAxis(12f, Vector3.up); // arbitrary bone-local axes
             binds[finger] = Quaternion.AngleAxis(15f, Vector3.forward);
             targets[hand] = basis * roll * binds[hand];
-            bool ok = solver.TrySolve((HumanBodyBones)finger, Vector3.right, Vector3.right, basis,
-                targets, driven, binds, new Dictionary<string, Vector3>(), new Dictionary<string, Vector2>(),
-                0f, out Quaternion actual);
+            bool ok = solver.TrySolve((HumanBodyBones)finger, Vector3.right, basis * Vector3.right,
+                targets, driven, binds, new Dictionary<string, Vector3>(), out Quaternion actual);
             Assert.That(ok, Is.True);
             Assert.That(Quaternion.Angle(actual, basis * roll * binds[finger]), Is.LessThan(.1f));
         }

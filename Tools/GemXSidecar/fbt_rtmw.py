@@ -68,15 +68,47 @@ def _warp_matrix(center, scale, output_size):
     return cv2.getAffineTransform(source, dest)
 
 
-def _bbox_center_scale(width, height, padding=1.25):
-    center = np.array([width * 0.5, height * 0.5], dtype=np.float32)
+def _padded_scale(width, height, padding):
     scale = np.array([width, height], dtype=np.float32) * padding
     aspect = _INPUT_SIZE[0] / _INPUT_SIZE[1]
     if scale[0] > scale[1] * aspect:
         scale[1] = scale[0] / aspect
     else:
         scale[0] = scale[1] * aspect
-    return center, scale
+    return scale
+
+
+def _bbox_center_scale(width, height):
+    return np.array([width, height], dtype=np.float32) * 0.5, _padded_scale(width, height, 1.25)
+
+
+def _person_crop(pixels, scores, width, height, span, previous):
+    """A top-down model needs a person-sized crop. None means search the full image."""
+    if np.min(scores[[5, 6, 11, 12]]) < 0.35:
+        return None
+    shoulder = (pixels[5] + pixels[6]) * 0.5
+    hip = (pixels[11] + pixels[12]) * 0.5
+    # Never tighten the crop onto just the head/trunk when feet or wrists vanish.
+    # Leave room for returning limbs, and include visible extended limbs and toes.
+    body = pixels[:23][scores[:23] >= 0.35]
+    lo = np.minimum(body.min(axis=0), shoulder - np.array([1.55, 0.82]) * span)
+    hi = np.maximum(body.max(axis=0), hip + np.array([1.55, 1.95]) * span)
+    # On a partial body, don't spend resolution on guessed legs beyond the
+    # image edge. Don't let a tiny, tentative person lock a postage-stamp ROI.
+    lo, hi = np.maximum(lo, (0, 0)), np.minimum(hi, (width, height))
+    center = ((lo + hi) * 0.5).astype(np.float32)
+    size = _padded_scale(hi[0] - lo[0], max(hi[1] - lo[1], height * 0.22), 1.18)
+    if previous is not None:
+        # Dampen small window jitters, but expand immediately on a reach. Keep
+        # the entire proposed window inside the new, smoothed window.
+        old_center, old_size = previous
+        lag = 0.35 * (old_center - center)
+        center += lag
+        needed = np.maximum(size + 2 * np.abs(lag), size + 0.45 * (old_size - size))
+        size = _padded_scale(*needed, 1.0)
+    if size[0] >= _padded_scale(width, height, 1.25)[0]:
+        return None
+    return center, size
 
 
 def _simcc_maximum(simcc_x, simcc_y, simcc_z):
@@ -88,7 +120,13 @@ def _simcc_maximum(simcc_x, simcc_y, simcc_z):
         (np.argmax(flat_x, axis=1), np.argmax(flat_y, axis=1), np.argmax(flat_z, axis=1)),
         axis=-1,
     ).astype(np.float32)
-    scores = np.minimum(np.amax(flat_x, axis=1), np.amax(flat_y, axis=1))
+    peak_x, peak_y = flat_x.max(axis=1), flat_y.max(axis=1)
+    peak_z, low_z = flat_z.max(axis=1), flat_z.min(axis=1)
+    # Keep the trained XY score. A flat/invalid depth distribution has no
+    # measured argmax; reporting bin zero would place a joint metres forward.
+    valid = (np.isfinite(peak_x) & np.isfinite(peak_y) & np.isfinite(peak_z)
+             & np.isfinite(low_z) & (peak_z > low_z))
+    scores = np.where(valid, np.minimum(peak_x, peak_y), 0.0)
     locations[scores <= 0.0] = -1.0
     return locations.reshape(count, keypoints, 3), scores.reshape(count, keypoints)
 
@@ -111,6 +149,8 @@ class RtmwEngine:
         self._session = None
         self._input_name = "input"
         self._first = True
+        self._crop = None
+        self._metres_per_pixel = None
 
     @property
     def status_device(self):
@@ -186,37 +226,79 @@ class RtmwEngine:
         if bgr.shape[1] > 1280:
             height = int(round(bgr.shape[0] * 1280 / bgr.shape[1]))
             bgr = cv2.resize(bgr, (1280, height), interpolation=cv2.INTER_AREA)
-        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-        height, width = rgb.shape[:2]
+        height, width = bgr.shape[:2]
+        if (width, height) != (self.input_width, self.input_height):
+            self._crop = self._metres_per_pixel = None
         self.input_width = width
         self.input_height = height
         if self._first:
             self._report("First frame: running RTMW3D-X")
             self._first = False
 
-        center, scale = _bbox_center_scale(width, height)
+        center, scale = self._crop if self._crop is not None else _bbox_center_scale(width, height)
         warp = _warp_matrix(center, scale, _INPUT_SIZE)
-        crop = cv2.warpAffine(rgb, warp, _INPUT_SIZE, flags=cv2.INTER_LINEAR)
-        tensor = ((crop.astype(np.float32) - _MEAN) / _STD).transpose(2, 0, 1)[None]
+        crop = cv2.warpAffine(bgr, warp, _INPUT_SIZE, flags=cv2.INTER_LINEAR)
+        rgb = cv2.cvtColor(crop, cv2.COLOR_BGR2RGB)
+        tensor = np.ascontiguousarray(((rgb.astype(np.float32) - _MEAN) / _STD).transpose(2, 0, 1)[None])
         measure = self.initializing
         started = time.perf_counter()
         outputs = self._session.run(None, {self._input_name: tensor})
         pose_ms = (time.perf_counter() - started) * 1000.0
         if len(outputs) < 3:
+            self._crop = self._metres_per_pixel = None
             self.initializing = False
             return [], False, []
 
         locations, scores = _simcc_maximum(outputs[0], outputs[1], outputs[2])
         keypoints = locations[0] / _SIMCC_SPLIT
-        keypoints[:, 2] = (keypoints[:, 2] / (_INPUT_SIZE[1] / 2.0) - 1.0) * _Z_RANGE
+        # SimCC3D encodes Z against its own grid, not the image height. E.g.
+        # (288,384,288) at split=2 has 576 Z bins; its zero-depth bin is 288.
+        keypoints[:, 2] = (locations[0, :, 2] / (outputs[2].shape[-1] * 0.5) - 1.0) * _Z_RANGE
         pixels = keypoints[:, :2] / np.array(_INPUT_SIZE, dtype=np.float32) * scale + center - 0.5 * scale
-        joints = self._joints(keypoints, scores[0], pixels)
-        required = (scores[0][5], scores[0][6], scores[0][11], scores[0][12])
-        skeleton_ok = min(float(value) for value in required) >= 0.25
+        # Peaks on the model boundary or its black padding aren't observed
+        # anatomy, even with a high SimCC score. Keep pixels in the image frame.
+        inside = (np.all((pixels >= 0) & (pixels < (width, height)), axis=1)
+                  & np.all((keypoints[:, :2] >= 1) & (keypoints[:, :2] < np.array(_INPUT_SIZE) - 1), axis=1))
+        scores = np.where(inside, scores[0], 0.0)
+        torso_span = max(np.linalg.norm((pixels[5] + pixels[6] - pixels[11] - pixels[12]) * 0.5),
+                         np.linalg.norm(pixels[5] - pixels[6]))
+        if torso_span < 10.0:
+            # Several high scores on effectively one spot cannot anchor a 3D
+            # body (or a crop); look again rather than drive a collapsed rig.
+            scores[[5, 6, 11, 12]] = 0
+        joints = self._joints(keypoints, scores, pixels)
+        skeleton_ok = bool(np.min(scores[[5, 6, 11, 12]]) >= 0.25)
+        # One forward pass per camera frame. A lost torso restores full-frame
+        # search on the next frame instead of perpetuating an empty crop.
+        self._crop = _person_crop(pixels, scores, width, height, torso_span, self._crop)
+        if not skeleton_ok:
+            self._metres_per_pixel = None
         self.initializing = False
         if measure:
             self._report(f"First frame: RTMW3D-X finished ({pose_ms:.0f} ms)")
         return joints, skeleton_ok, []
+
+    def _torso_scale(self, pixels, keypoints, scores):
+        # Weak-perspective XY scale inferred from a relatively rigid torso,
+        # not standing height (which collapses when crouching or off camera).
+        # Compensate for depth foreshortening. Ignore nearly axial segments,
+        # whose projected length cannot constrain scale. Prefer the two torso
+        # sides; use torso breadth when those are unavailable.
+        for segments in (((5, 11, 0.50), (6, 12, 0.50)), ((5, 6, 0.38), (11, 12, 0.28))):
+            candidates = []
+            for a, b, length in segments:
+                span = np.linalg.norm(pixels[a] - pixels[b])
+                dz = float(keypoints[a, 2] - keypoints[b, 2])
+                if min(scores[a], scores[b]) < 0.25 or span < 8.0 or abs(dz) >= length * 0.9:
+                    continue
+                candidates.append(float(np.sqrt(length * length - dz * dz) / span))
+            if candidates:
+                measured = float(np.median(candidates))
+                # Smooth scale only; do not low-pass the performer's motion.
+                old = self._metres_per_pixel
+                self._metres_per_pixel = measured if old is None else old + 0.25 * (measured - old)
+                break
+        return self._metres_per_pixel or 1.7 / max(self.input_height, 170)
 
     def _joints(self, keypoints, scores, pixels):
         hips_index = (11, 12)
@@ -228,15 +310,14 @@ class RtmwEngine:
         ears = (keypoints[3] + keypoints[4]) * 0.5
         ears_pixel = (pixels[3] + pixels[4]) * 0.5
         torso = shoulder - hips
-        body_px = abs(float(((pixels[15][1] + pixels[16][1]) * 0.5) - pixels[0][1]))
-        metres_per_pixel = 1.7 / body_px if body_px > 8.0 else 0.01
+        metres_per_pixel = self._torso_scale(pixels, keypoints, scores)
 
         def metric(index):
             # 画像 XY をメートルにし、深さは RTMW の腰相対 Z を使う
             return np.array([
                 (pixels[index][0] - hips_pixel[0]) * metres_per_pixel,
                 (pixels[index][1] - hips_pixel[1]) * metres_per_pixel,
-                float(keypoints[index][2]),
+                float(keypoints[index][2] - hips[2]),
             ], dtype=np.float32)
 
         anchors = {
@@ -254,7 +335,7 @@ class RtmwEngine:
             position = np.array([
                 (pixel[0] - hips_pixel[0]) * metres_per_pixel,
                 (pixel[1] - hips_pixel[1]) * metres_per_pixel,
-                float(point[2]),
+                float(point[2] - hips[2]),
             ], dtype=np.float32)
             output.append(self._joint(role, position, score, pixel))
         for role, index in _BODY.items():

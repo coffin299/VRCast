@@ -74,7 +74,9 @@ class LandmarkTests(unittest.TestCase):
         roles = self.rtmw_hands()
         middle = roles['left_middle_proximal']
         diff = np.array(middle['position']) - roles['left_lower_arm']['position']
-        np.testing.assert_allclose(diff, [5 * 1.7 / 250, 10 * 1.7 / 250, .02], atol=1e-6)
+        # Calibrate from the torso, not the nose/ankle height.
+        m_per_pixel = .50 / np.hypot(5, 80)
+        np.testing.assert_allclose(diff, [5 * m_per_pixel, 10 * m_per_pixel, .02], atol=1e-6)
         np.testing.assert_allclose(middle['pixel'], [105, 155], atol=1e-6)
         self.assertAlmostEqual(middle['confidence'], .6)
         hidden = self.rtmw_hands(finger_score=.1)
