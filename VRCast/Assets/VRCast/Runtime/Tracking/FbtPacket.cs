@@ -148,9 +148,10 @@ namespace VRCast.Tracking
 
             var joints = new FbtJoint[message.joints != null ? message.joints.Length : 0];
             bool mediaPipe = IsLandmarkModel(message.model);
+            bool solved = mediaPipe && message.pose_solver == "temporal_v1";
             for (int index = 0; index < joints.Length; index++)
             {
-                joints[index] = Convert(message.joints[index], mediaPipe);
+                joints[index] = Convert(message.joints[index], mediaPipe, solved);
             }
 
             long timestamp = 0;
@@ -168,12 +169,15 @@ namespace VRCast.Tracking
                 TimestampNs = timestamp,
                 InferenceMilliseconds = message.inference_time_ms,
                 SkeletonOk = message.skeleton_ok,
+                HumanPoseSolved = solved,
+                LeftFootContact = solved && message.left_foot_contact,
+                RightFootContact = solved && message.right_foot_contact,
                 Joints = joints,
             };
             return true;
         }
 
-        private static FbtJoint Convert(FbtJointMessage message, bool mediaPipe)
+        private static FbtJoint Convert(FbtJointMessage message, bool mediaPipe, bool solved)
         {
             if (message == null) return default;
             // 配列が欠けていれば、その関節は位置も回転も使わない
@@ -192,7 +196,8 @@ namespace VRCast.Tracking
             Vector2 pixel = hasPixel
                 ? new Vector2(message.pixel[0], message.pixel[1])
                 : Vector2.zero;
-            bool tracked = message.tracking_state == "tracked" && message.confidence >= 0.25f
+            bool inferred = solved && message.tracking_state == "inferred";
+            bool tracked = (message.tracking_state == "tracked" || inferred) && message.confidence >= 0.25f
                 && !float.IsInfinity(message.confidence) && !string.IsNullOrEmpty(message.role)
                 && (!mediaPipe || hasPosition);
             return new FbtJoint
@@ -204,6 +209,8 @@ namespace VRCast.Tracking
                 Rotation = rotation,
                 Confidence = message.confidence,
                 Tracked = tracked,
+                Inferred = inferred,
+                PoseFallback = solved && message.pose_fallback,
             };
         }
 

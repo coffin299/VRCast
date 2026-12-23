@@ -15,6 +15,7 @@ namespace VRCast.Tracking
         public float[] rotation;
         public float confidence;
         public string tracking_state;
+        public bool pose_fallback;
         public float[] pixel;
     }
 
@@ -32,6 +33,10 @@ namespace VRCast.Tracking
         public int input_width;
         public int input_height;
         public bool skeleton_ok;
+        // Optional, additive v1 fields. Older producers still use the legacy path.
+        public string pose_solver;
+        public bool left_foot_contact;
+        public bool right_foot_contact;
         public FbtJointMessage[] joints;
     }
 
@@ -72,6 +77,8 @@ namespace VRCast.Tracking
         public Quaternion Rotation;
         public float Confidence;
         public bool Tracked;
+        public bool Inferred;
+        public bool PoseFallback;
     }
 
     /// <summary>
@@ -86,6 +93,9 @@ namespace VRCast.Tracking
         public long TimestampNs;
         public float InferenceMilliseconds;
         public bool SkeletonOk;
+        public bool HumanPoseSolved;
+        public bool LeftFootContact;
+        public bool RightFootContact;
         public FbtJoint[] Joints = Array.Empty<FbtJoint>();
     }
 

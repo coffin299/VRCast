@@ -112,23 +112,33 @@ def _person_crop(pixels, scores, width, height, span, previous):
 
 
 def _simcc_maximum(simcc_x, simcc_y, simcc_z):
-    count, keypoints, _ = simcc_x.shape
-    flat_x = simcc_x.reshape(count * keypoints, -1)
-    flat_y = simcc_y.reshape(count * keypoints, -1)
-    flat_z = simcc_z.reshape(count * keypoints, -1)
-    locations = np.stack(
-        (np.argmax(flat_x, axis=1), np.argmax(flat_y, axis=1), np.argmax(flat_z, axis=1)),
-        axis=-1,
-    ).astype(np.float32)
-    peak_x, peak_y = flat_x.max(axis=1), flat_y.max(axis=1)
-    peak_z, low_z = flat_z.max(axis=1), flat_z.min(axis=1)
-    # Keep the trained XY score. A flat/invalid depth distribution has no
-    # measured argmax; reporting bin zero would place a joint metres forward.
-    valid = (np.isfinite(peak_x) & np.isfinite(peak_y) & np.isfinite(peak_z)
-             & np.isfinite(low_z) & (peak_z > low_z))
-    scores = np.where(valid, np.minimum(peak_x, peak_y), 0.0)
-    locations[scores <= 0.0] = -1.0
-    return locations.reshape(count, keypoints, 3), scores.reshape(count, keypoints)
+    """Location and independent XY/depth evidence from unnormalised SimCC responses.
+
+    Compare peaks outside a small neighbourhood: a broad plateau or another
+    equally plausible mode is not a reliable observation. This is a relative
+    evidence weight, not a calibrated probability. Adjacent bins in a sharp
+    Gaussian are not competing body positions.
+    """
+    def axis(distribution):
+        n = distribution.shape[-1]
+        loc = np.argmax(distribution, axis=-1)
+        peak = np.take_along_axis(distribution, loc[..., None], axis=-1)[..., 0]
+        outside = np.abs(np.arange(n, dtype=np.int32) - loc[..., None]) > max(2, n // 32)
+        competitor = np.max(distribution, axis=-1, where=outside, initial=-np.inf)
+        finite = np.isfinite(distribution).all(axis=-1)
+        strength = np.clip(peak, 0, 1)
+        # Detect tiny contrast on a near-constant, nonzero pedestal as well.
+        margin = np.where(finite, peak, 0) - np.maximum(0, np.where(finite, competitor, 0))
+        quality = strength * np.clip(margin / np.maximum(np.abs(peak), 1e-6), 0, 1)
+        return loc, np.where(finite & (loc > 0) & (loc < n - 1), quality, 0)
+
+    x, cx = axis(simcc_x)
+    y, cy = axis(simcc_y)
+    z, cz = axis(simcc_z)
+    # No depth evidence must not move the joint to the nearest Z boundary or
+    # discard its observed pixel. The centre is only a zero-weight placeholder.
+    z = np.where(cz > 0, z, simcc_z.shape[-1] * 0.5)
+    return np.stack((x, y, z), axis=-1).astype(np.float32), np.minimum(cx, cy), cz
 
 
 class RtmwEngine:
@@ -151,6 +161,8 @@ class RtmwEngine:
         self._first = True
         self._crop = None
         self._metres_per_pixel = None
+        self._last_anchor = None
+        self._root_offsets = {}  # observed image offsets to pelvis, never avatar dimensions
 
     @property
     def status_device(self):
@@ -218,7 +230,7 @@ class RtmwEngine:
         self._report(f"RTMW3D-X ready ({self.status_device})")
         return True
 
-    def infer(self, bgr):
+    def infer(self, bgr, capture_seconds=None):
         import cv2
 
         if self._session is None:
@@ -227,8 +239,11 @@ class RtmwEngine:
             height = int(round(bgr.shape[0] * 1280 / bgr.shape[1]))
             bgr = cv2.resize(bgr, (1280, height), interpolation=cv2.INTER_AREA)
         height, width = bgr.shape[:2]
-        if (width, height) != (self.input_width, self.input_height):
-            self._crop = self._metres_per_pixel = None
+        now = time.monotonic() if capture_seconds is None else capture_seconds
+        if ((width, height) != (self.input_width, self.input_height) or
+                (self._last_anchor is not None and not 0 <= now - self._last_anchor <= .75)):
+            self._crop = self._metres_per_pixel = self._last_anchor = None
+            self._root_offsets.clear()
         self.input_width = width
         self.input_height = height
         if self._first:
@@ -249,7 +264,7 @@ class RtmwEngine:
             self.initializing = False
             return [], False, []
 
-        locations, scores = _simcc_maximum(outputs[0], outputs[1], outputs[2])
+        locations, scores, depth_scores = _simcc_maximum(outputs[0], outputs[1], outputs[2])
         keypoints = locations[0] / _SIMCC_SPLIT
         # SimCC3D encodes Z against its own grid, not the image height. E.g.
         # (288,384,288) at split=2 has 576 Z bins; its zero-depth bin is 288.
@@ -266,13 +281,14 @@ class RtmwEngine:
             # Several high scores on effectively one spot cannot anchor a 3D
             # body (or a crop); look again rather than drive a collapsed rig.
             scores[[5, 6, 11, 12]] = 0
-        joints = self._joints(keypoints, scores, pixels)
+        if max(scores[5], scores[6]) >= .25 and max(scores[11], scores[12]) >= .25:
+            self._last_anchor = now
+        depth_scores = np.minimum(depth_scores[0], scores)
+        joints = self._joints(keypoints, scores, pixels, depth_scores)
         skeleton_ok = bool(np.min(scores[[5, 6, 11, 12]]) >= 0.25)
         # One forward pass per camera frame. A lost torso restores full-frame
         # search on the next frame instead of perpetuating an empty crop.
         self._crop = _person_crop(pixels, scores, width, height, torso_span, self._crop)
-        if not skeleton_ok:
-            self._metres_per_pixel = None
         self.initializing = False
         if measure:
             self._report(f"First frame: RTMW3D-X finished ({pose_ms:.0f} ms)")
@@ -300,7 +316,9 @@ class RtmwEngine:
                 break
         return self._metres_per_pixel or 1.7 / max(self.input_height, 170)
 
-    def _joints(self, keypoints, scores, pixels):
+    def _joints(self, keypoints, scores, pixels, depth_scores=None):
+        if depth_scores is None:
+            depth_scores = scores
         hips_index = (11, 12)
         shoulders = (5, 6)
         hips = (keypoints[hips_index[0]] + keypoints[hips_index[1]]) * 0.5
@@ -309,8 +327,23 @@ class RtmwEngine:
         shoulder_pixel = (pixels[shoulders[0]] + pixels[shoulders[1]]) * 0.5
         ears = (keypoints[3] + keypoints[4]) * 0.5
         ears_pixel = (pixels[3] + pixels[4]) * 0.5
+        if min(scores[11], scores[12]) >= .25:
+            self._root_offsets = {i: hips_pixel - pixels[i] for i in (11, 12, 5, 6) if scores[i] >= .25}
+        else:
+            # A missing hip maps to an arbitrary argmax, not a metric origin.
+            # Recover the origin from the remaining hips/shoulders when possible.
+            candidates = [pixels[i] + offset for i, offset in self._root_offsets.items() if scores[i] >= .25]
+            if candidates:
+                hips_pixel = np.median(candidates, axis=0)
+            else:
+                scores = np.zeros_like(scores)
+                depth_scores = np.zeros_like(depth_scores)
+        metres_per_pixel = self._torso_scale(pixels, keypoints, np.minimum(scores, depth_scores))
+        # A zero-weight bin for one hip must not shift every healthy Z. RTMW's
+        # Z is already root-relative; when neither hip is observed use zero.
+        valid_hips = [i for i in (11, 12) if depth_scores[i] >= .25]
+        hips[2] = np.mean(keypoints[valid_hips, 2]) if valid_hips else 0
         torso = shoulder - hips
-        metres_per_pixel = self._torso_scale(pixels, keypoints, scores)
 
         def metric(index):
             # 画像 XY をメートルにし、深さは RTMW の腰相対 Z を使う
@@ -321,25 +354,23 @@ class RtmwEngine:
             ], dtype=np.float32)
 
         anchors = {
-            "hips": (hips, min(scores[11], scores[12]), hips_pixel),
-            "spine": (hips + torso * 0.33, min(scores[11], scores[12], scores[5], scores[6]),
-                      hips_pixel * 0.67 + shoulder_pixel * 0.33),
-            "chest": (hips + torso * 0.67, min(scores[11], scores[12], scores[5], scores[6]),
-                      hips_pixel * 0.33 + shoulder_pixel * 0.67),
-            "upper_chest": (shoulder, min(scores[5], scores[6]), shoulder_pixel),
-            "neck": (shoulder + (ears - shoulder) * 0.35, min(scores[5], scores[6], scores[3], scores[4]),
-                     shoulder_pixel * 0.65 + ears_pixel * 0.35),
+            "hips": (hips, (11, 12), hips_pixel),
+            "spine": (hips + torso * 0.33, (11, 12, 5, 6), hips_pixel * 0.67 + shoulder_pixel * 0.33),
+            "chest": (hips + torso * 0.67, (11, 12, 5, 6), hips_pixel * 0.33 + shoulder_pixel * 0.67),
+            "upper_chest": (shoulder, (5, 6), shoulder_pixel),
+            "neck": (shoulder + (ears - shoulder) * 0.35, (5, 6, 3, 4), shoulder_pixel * 0.65 + ears_pixel * 0.35),
         }
         output = []
-        for role, (point, score, pixel) in anchors.items():
+        for role, (point, indexes, pixel) in anchors.items():
             position = np.array([
                 (pixel[0] - hips_pixel[0]) * metres_per_pixel,
                 (pixel[1] - hips_pixel[1]) * metres_per_pixel,
                 float(point[2] - hips[2]),
             ], dtype=np.float32)
-            output.append(self._joint(role, position, score, pixel))
+            output.append(self._joint(role, position, min(scores[i] for i in indexes), pixel,
+                                      min(depth_scores[i] for i in indexes)))
         for role, index in _BODY.items():
-            output.append(self._joint(role, metric(index), scores[index], pixels[index]))
+            output.append(self._joint(role, metric(index), scores[index], pixels[index], depth_scores[index]))
 
         # WholeBody has two wrist estimates per side (body and hand). Do not
         # use a hand-head offset or depth origin as an actual wrist bend.
@@ -353,24 +384,29 @@ class RtmwEngine:
             pixel_correction = pixels[body_wrist] - pixels[start]
             for finger, indexes in _FINGERS.items():
                 chain_score = wrist_score
+                depth_score = min(depth_scores[start], depth_scores[body_wrist])
                 for part, offset in zip(("proximal", "intermediate", "distal", "tip"), indexes):
                     index = start + offset
                     # A fingertip by itself cannot orient the chain above a lost knuckle.
                     chain_score = min(chain_score, scores[index])
+                    depth_score = min(depth_score, depth_scores[index])
                     output.append(self._joint(
                         f"{side}_{finger}_{part}", metric(index) + correction,
-                        chain_score, pixels[index] + pixel_correction))
+                        chain_score, pixels[index] + pixel_correction, depth_score))
         return output
 
     @staticmethod
-    def _joint(role, position, confidence, pixel):
-        confidence = float(np.clip(confidence, 0.0, 1.0))
+    def _joint(role, position, xy, pixel, depth):
+        xy, depth = float(np.clip(xy, 0, 1)), float(np.clip(depth, 0, 1))
+        confidence = min(xy, depth)
         return {
             "name": role,
             "role": role,
             "position": [float(value) for value in position],
             "rotation": [0.0, 0.0, 0.0, 1.0],
             "confidence": confidence,
+            "confidence_xy": xy,
+            "confidence_z": depth,
             "tracking_state": "tracked" if confidence >= 0.25 else "lost",
             "pixel": [float(pixel[0]), float(pixel[1])],
         }

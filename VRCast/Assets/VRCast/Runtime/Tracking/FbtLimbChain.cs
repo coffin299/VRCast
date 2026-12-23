@@ -38,6 +38,7 @@ namespace VRCast.Tracking
         {
             _hasSample = _pending = _hasTwist = false;
             _subjectLength = 0f;
+            _previousTwist = 0f;
         }
 
         internal static bool PlausibleLength(Vector3 segment, float torso)
@@ -152,6 +153,28 @@ namespace VRCast.Tracking
             }
             Orient(u, l, pole, parent, out upperDelta, out lowerDelta);
             return measured ? Evidence.Measured : Evidence.Inferred;
+        }
+
+        // The human solver already enforced reach, bend plane and anatomical limits at capture
+        // time. Map its *directions*, not its lengths, to bind axes. At extension the forearm
+        // provides no axial roll; transport the last observable roll in the parent's frame.
+        internal bool OrientSolved(Vector3 upper, Vector3 lower, Quaternion parent,
+            out Quaternion upperDelta, out Quaternion lowerDelta)
+        {
+            upperDelta = lowerDelta = parent;
+            if (_a < 1e-5f || _b < 1e-5f || upper.sqrMagnitude < 1e-8f || lower.sqrMagnitude < 1e-8f) return false;
+            Vector3 u = upper.normalized, l = lower.normalized;
+            Quaternion swing = Aim(parent, _u, u, _normal);
+            Vector3 n = Vector3.Cross(u, l);
+            float w = Mathf.InverseLerp(6f, 24f, Vector3.Angle(u, l));
+            if (w > 0f && n.sqrMagnitude > 1e-6f)
+            {
+                float measured = Vector3.SignedAngle(swing * _normal, n, u);
+                _previousTwist += w * Mathf.DeltaAngle(_previousTwist, measured);
+            }
+            upperDelta = Quaternion.AngleAxis(_previousTwist, u) * swing;
+            lowerDelta = Aim(upperDelta, _l, l, _normal);
+            return true;
         }
 
         private static Vector3 ForwardHemisphere(Vector3 pole, Vector3 forward, Vector3 axis, float certainty)

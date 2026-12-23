@@ -230,10 +230,14 @@ class PoseEngine:
             # both world and pixel offsets at the *same* pose wrist used by the arm.
             world_wrist = self._camera_point(world[0])
             for finger, indexes in self.FINGERS.items():
+                chain_visible = True
                 for part, j in zip(("proximal", "intermediate", "distal", "tip"), indexes):
                     point = pose_points[index] + (self._camera_point(world[j]) - world_wrist)
                     aligned_pixel = pose_pixels[index] + (pixel(image[j]) - hand_pixel)
-                    if np.all(np.isfinite(point)) and np.all(np.isfinite(aligned_pixel)):
+                    chain_visible = (chain_visible and 0 <= image[j].x < 1 and 0 <= image[j].y < 1
+                                     and 0 <= aligned_pixel[0] < width and 0 <= aligned_pixel[1] < height
+                                     and np.all(np.isfinite(point)))
+                    if chain_visible:
                         output.append(self._joint(f"{side}_{finger}_{part}", point,
                                                   pose_confidence[index], aligned_pixel))
         return output
@@ -264,11 +268,14 @@ class PoseEngine:
             "position": [float(value) for value in position],
             "rotation": [0.0, 0.0, 0.0, 1.0],
             "confidence": float(np.clip(confidence, 0.0, 1.0)),
+            "confidence_xy": float(np.clip(confidence, 0.0, 1.0)),
+            # Unlike SimCC, this backend exposes no independent depth evidence.
+            "confidence_z": float(np.clip(confidence, 0.0, 1.0)) * 0.65,
             "tracking_state": "tracked" if confidence >= 0.25 else "lost",
             "pixel": [float(pixel[0]), float(pixel[1])],
         }
 
-    def infer(self, bgr):
+    def infer(self, bgr, capture_seconds=None):
         """最新フレームから姿勢と手を検出し、3Dランドマークを関節点として返す。"""
         import cv2
 
@@ -282,7 +289,8 @@ class PoseEngine:
         # same dimensions so Unity maps them back to metres consistently.
         self.input_width = width
         self.input_height = height
-        self._pose_timestamp = max(self._pose_timestamp + 1, int(time.monotonic() * 1000))
+        stamp = int((time.monotonic() if capture_seconds is None else capture_seconds) * 1000)
+        self._pose_timestamp = max(self._pose_timestamp + 1, stamp)
         measure_pose = self._first_pose
         if measure_pose:
             self._report("First frame: running BlazePose GHUM Heavy")
@@ -299,7 +307,7 @@ class PoseEngine:
         joints, pose_points, pose_pixels, confidence = self._body_joints(
             pose_result.pose_world_landmarks[0], pose_result.pose_landmarks[0], width, height)
         if self._hand is not None:
-            self._hand_timestamp = max(self._hand_timestamp + 1, int(time.monotonic() * 1000))
+            self._hand_timestamp = max(self._hand_timestamp + 1, stamp)
             if self._first_hand:
                 self._report("First frame: running MediaPipe Hand Landmarker")
                 self._first_hand = False

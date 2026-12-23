@@ -7,6 +7,7 @@ VRCast 本体が落ちてもこのプロセスは独立で、親が終了した�
 import argparse
 import ctypes
 import json
+import math
 import socket
 import sys
 import threading
@@ -44,6 +45,8 @@ def parse_arguments():
                         help="repeat one video frame for stable retargeting checks")
     parser.add_argument("--export-jsonl", default="",
                         help="process a video once and write every sampled pose as JSON lines")
+    parser.add_argument("--record-observations", default="",
+                        help="optional local diagnostic JSONL of raw + estimated live poses (no images)")
     parser.add_argument("--sample-fps", type=float, default=15.0,
                         help="pose sampling rate for offline animation export")
     parser.add_argument("--pose-port", type=int, default=39741)
@@ -93,13 +96,15 @@ class Latest:
         self.frame = None
         self.sequence = 0
         self.stamp_ns = 0
+        # Keep v1 wall-clock units without allowing a clock adjustment to rewind a stream.
+        self._epoch = time.time_ns() - time.monotonic_ns()
 
     def put(self, frame):
         """取得スレッドが最新の 1 枚で上書きする。"""
         with self._lock:
             self.frame = frame
             self.sequence += 1
-            self.stamp_ns = time.time_ns()
+            self.stamp_ns = self._epoch + time.monotonic_ns()
 
     def take_new(self, previous):
         """前回と違う番号のときだけコピーを返す。同じフレームは推論しない。"""
@@ -267,6 +272,11 @@ def run_camera(args):
             status_line(current_status(
                 args, reason, device, motion, 0.0, 0.0, 0.0, "error", message=str(error)))
 
+    # Defer solver/numpy import until dependencies are installed in sidecar Python.
+    from fbt_pipeline import diagnostic, estimate, observation
+    from fbt_pose import TemporalPoseSolver
+    solver = TemporalPoseSolver()
+    recording = None
     pose_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     read_count = 0
     infer_count = 0
@@ -281,6 +291,8 @@ def run_camera(args):
     seen = 0
     last_status = 0.0
     try:
+        if getattr(args, "record_observations", ""):
+            recording = Path(args.record_observations).open("w", encoding="utf-8")
         while not stop.is_set():
             if not parent_alive(args.parent_pid):
                 break
@@ -303,7 +315,9 @@ def run_camera(args):
             if engine is not None:
                 started = time.perf_counter()
                 try:
-                    joints, skeleton_ok, _overlay_points = engine.infer(frame)
+                    raw = observation(engine, frame, frame_id + 1, stamp_ns)
+                    packet = estimate(solver, raw)
+                    joints = packet["joints"]
                 except Exception as error:  # noqa: BLE001 - 1 フレームの失敗でプロセスは落とさない
                     joints = []
                     reason = "infer_failed"
@@ -311,23 +325,17 @@ def run_camera(args):
                     log("ERROR", f"infer_failed: {error}")
                 else:
                     reason = engine.error or "ready"
-                infer_ms = (time.perf_counter() - started) * 1000.0
-                infer_count += 1
-                if joints:
                     frame_id += 1
-                    payload = json.dumps({
-                        "version": 1,
-                        "model": getattr(engine, "MODEL_NAME", "rtmw3d"),
-                        "frame_id": frame_id,
-                        "timestamp_ns": str(stamp_ns),
-                        "inference_time_ms": infer_ms,
-                        "input_width": engine.input_width,
-                        "input_height": engine.input_height,
-                        "skeleton_ok": skeleton_ok,
-                        "joints": joints,
-                    }).encode("utf-8")
+                    infer_ms = (time.perf_counter() - started) * 1000.0
+                    packet["inference_time_ms"] = infer_ms
+                    if recording is not None:
+                        recording.write(json.dumps(diagnostic(raw, packet), separators=(",", ":"), allow_nan=False) + "\n")
+                    # No raw duplicate or frame queue in the live datagram. Emit
+                    # explicit misses so the receiver can expire stale poses.
+                    payload = json.dumps(packet, separators=(",", ":"), allow_nan=False).encode("utf-8")
                     if len(payload) < 60000:
                         pose_socket.sendto(payload, ("127.0.0.1", args.pose_port))
+                infer_count += 1
             body_state = "tracked" if any(
                 joint.get("role") == "hips" and joint.get("tracking_state") == "tracked" for joint in joints
             ) else "lost"
@@ -351,6 +359,8 @@ def run_camera(args):
                     body_state, left_hand_state, right_hand_state))
     finally:
         stop.set()
+        if recording is not None:
+            recording.close()
         if progress_stop is not None:
             progress_stop.set()
         capture.release()
@@ -397,12 +407,23 @@ def export_video_poses(args):
         log("ERROR", engine.error or "model_load_failed")
         return 4
 
+    from fbt_pipeline import diagnostic, estimate, observation, VideoLookahead
+    from fbt_pose import TemporalPoseSolver
+    solver, lookahead = TemporalPoseSolver(), VideoLookahead()
     frame_index = 0
+    last_stamp = -1
     sample_count = 0
     valid_count = 0
     last_progress = time.monotonic()
     try:
         with output_path.open("w", encoding="utf-8", newline="\n") as output:
+            def write_estimate(raw, filled):
+                nonlocal valid_count
+                result = diagnostic(raw, estimate(solver, raw, filled))
+                valid_count += int(result["skeleton_ok"])
+                result["inference_time_ms"] = 0.0
+                output.write(json.dumps(result, separators=(",", ":"), allow_nan=False) + "\n")
+
             while True:
                 if not parent_alive(args.parent_pid):
                     log("ERROR", "parent_process_exited")
@@ -411,28 +432,26 @@ def export_video_poses(args):
                 if not ok or frame is None:
                     break
                 if frame_index % sample_stride == 0:
-                    joints, skeleton_ok, _overlay_points = engine.infer(frame)
-                    if joints:
-                        sample_count += 1
-                        valid_count += int(skeleton_ok)
-                        payload = {
-                            "version": 1,
-                            "model": getattr(engine, "MODEL_NAME", "rtmw3d"),
-                            "frame_id": sample_count,
-                            "timestamp_ns": str(int(frame_index * 1_000_000_000 / source_fps)),
-                            "inference_time_ms": 0.0,
-                            "input_width": engine.input_width,
-                            "input_height": engine.input_height,
-                            "skeleton_ok": skeleton_ok,
-                            "joints": joints,
-                        }
-                        output.write(json.dumps(payload, separators=(",", ":")) + "\n")
+                    # Prefer presentation time (VFR); some backends return zero
+                    # on every frame. Fallback advances by source frames, not inference speed.
+                    pts_ms = capture.get(cv2.CAP_PROP_POS_MSEC)
+                    stamp = int(pts_ms * 1e6) if math.isfinite(pts_ms) and pts_ms >= 0 else -1
+                    if stamp <= last_stamp:
+                        frame_step = int(sample_stride * 1e9 / source_fps)
+                        stamp = last_stamp + frame_step if last_stamp >= 0 else 0
+                    last_stamp = stamp
+                    sample_count += 1
+                    raw = observation(engine, frame, sample_count, stamp)
+                    for sample in lookahead.push(raw):
+                        write_estimate(*sample)
                     now = time.monotonic()
                     if now - last_progress >= 0.5:
                         percent = int(frame_index * 100 / total_frames) if total_frames > 0 else 0
                         print(f"PROGRESS: {frame_index}/{total_frames} ({percent}%)", flush=True)
                         last_progress = now
                 frame_index += 1
+            for sample in lookahead.finish():
+                write_estimate(*sample)
     finally:
         capture.release()
 

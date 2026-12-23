@@ -8,7 +8,7 @@ namespace VRCast.Tracking
     /// <summary>
     /// 全身ランドマーク（RTMW3D-X / MediaPipe）を Humanoid へ当てる。旧 VMC の回転パケットとは分けている。
     /// 各セグメントはアバタールート基準で解き、骨盤と肩の向きを胴体に分配する。腕と指は親の回転を引き継ぎ、手首は手のひらの面に合わせる。
-    /// 平行移動は腰の画像位置と支持足の相対深度から求める。足が見えないときは設定に従い脚を直立させる。推論のあいだは到着時刻で回転と腰を補間する。
+    /// 平行移動は腰の画像位置と支持足の相対深度から求める。足が見えないときは設定に従い脚を直立させる。推論のあいだは撮影時刻を基準に回転と腰を短く補間する。
     /// </summary>
     [DefaultExecutionOrder(-87)]
     public sealed class MediaPipeFbtRetargeter : MonoBehaviour
@@ -22,6 +22,9 @@ namespace VRCast.Tracking
         private bool _resetOnValid;
         private string _lastModel;
         private long _lastTimestamp;
+        private bool _solved;
+        private MediaPipeFbtLocomotion.CaptureClock _clock;
+        private float _blendWindow;
 
         private readonly FbtRotationSmoother[] _filters = new FbtRotationSmoother[HumanoidPoseFrame.BoneCount];
         private readonly FbtVectorSmoother _hipFilter = new FbtVectorSmoother();
@@ -150,15 +153,17 @@ namespace VRCast.Tracking
                 // the *next* sample, even when the interruption is shorter than the fade.
                 if (hasPacket || _hasCurrSample) _resetOnValid = true;
             }
-            else if (frame.FrameId != _lastFrame || _resetOnValid || frame.Model != _lastModel)
+            else if (frame.FrameId != _lastFrame || _resetOnValid || frame.Model != _lastModel
+                || frame.HumanPoseSolved != _solved || _lastBodyMirror != _settings.BodyMirror)
             {
                 bool timelineBreak = frame.FrameId < _lastFrame || (_lastTimestamp > 0 && frame.TimestampNs > 0
                     && (frame.TimestampNs < _lastTimestamp || frame.TimestampNs - _lastTimestamp > 3000000000L));
-                if (_resetOnValid || timelineBreak || _lastModel != frame.Model || _lastBodyMirror != _settings.BodyMirror
+                if (_resetOnValid || timelineBreak || frame.HumanPoseSolved != _solved || _lastModel != frame.Model || _lastBodyMirror != _settings.BodyMirror
                     || (_hasCurrSample && Time.unscaledTime - _currArrival > _staleAfter)) ClearSamples();
                 _resetOnValid = false;
                 _lastBodyMirror = _settings.BodyMirror;
                 _lastModel = frame.Model;
+                _solved = frame.HumanPoseSolved;
                 _lastTimestamp = frame.TimestampNs;
                 _lastFrame = frame.FrameId;
                 PushSample(frame);
@@ -197,6 +202,7 @@ namespace VRCast.Tracking
                 _settings.experimentalFbtStandWhenFeetHidden, _currRotations, _currDrive, out _currHipOffset, out _currHasHip);
             // A slow CPU backend may legitimately take more than one second between samples.
             float samplePeriod = _hasCurrSample ? Time.unscaledTime - _currArrival : 0f;
+            _blendWindow = _solved ? _clock.BlendWindow(frame.TimestampNs, Time.unscaledTime) : 0f;
             _staleAfter = Mathf.Clamp(3f * Mathf.Max(samplePeriod, frame.InferenceMilliseconds * 0.001f), 1f, 8f);
             _currArrival = Time.unscaledTime;
             _hasCurrSample = true;
@@ -209,6 +215,7 @@ namespace VRCast.Tracking
             _prevHasHip = false;
             _currHasHip = false;
             _rig?.Reset();
+            _clock = default;
             _hipFilter.Reset();
             for (int i = 0; i < _filters.Length; i++)
             {
@@ -226,7 +233,9 @@ namespace VRCast.Tracking
             float alpha = 1f;
             if (_hasPrevSample)
             {
-                alpha = MediaPipeFbtLocomotion.InterpolationAlpha(Time.unscaledTime, _prevArrival, _currArrival);
+                alpha = _solved
+                    ? (_blendWindow > 1e-4f ? Mathf.Clamp01((Time.unscaledTime - _currArrival) / _blendWindow) : 1f)
+                    : MediaPipeFbtLocomotion.InterpolationAlpha(Time.unscaledTime, _prevArrival, _currArrival);
             }
 
             foreach (int i in _order)
@@ -291,7 +300,8 @@ namespace VRCast.Tracking
                 _filterAnchor[bone] = p;
                 Quaternion relative = p < 0 ? _displayRotations[bone]
                     : Quaternion.Inverse(_displayRotations[p]) * _displayRotations[bone];
-                Quaternion filtered = _filters[bone].Filter(relative, Time.deltaTime, FilterCutoff, FilterBeta);
+                Quaternion filtered = _solved ? relative
+                    : _filters[bone].Filter(relative, Time.deltaTime, FilterCutoff, FilterBeta);
                 Quaternion targetWorld = (p < 0 ? _root.rotation : _bones[p].rotation) * filtered;
                 _baseRotations[bone] = targetBone.localRotation;
                 Quaternion local = targetBone.parent != null
@@ -306,7 +316,7 @@ namespace VRCast.Tracking
             _baseHipsPosition = hips.localPosition;
             if (_displayHasHip)
             {
-                Vector3 smoothed = _hipFilter.Filter(_displayHipOffset, Time.deltaTime, FilterCutoff, FilterBeta);
+                Vector3 smoothed = _solved ? _displayHipOffset : _hipFilter.Filter(_displayHipOffset, Time.deltaTime, FilterCutoff, FilterBeta);
                 Vector3 worldOffset = _root.TransformVector(smoothed);
                 hips.localPosition += hips.parent != null
                     ? hips.parent.InverseTransformVector(worldOffset) * _weight

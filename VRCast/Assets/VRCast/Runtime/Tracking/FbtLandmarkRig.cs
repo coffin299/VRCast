@@ -18,7 +18,9 @@ namespace VRCast.Tracking
         private readonly Limb _leftArm, _rightArm, _leftLeg, _rightLeg;
         private MediaPipeFbtLocomotion.RootState _motion;
         private string _model;
-        private bool _mirror;
+        private bool _mirror, _solved;
+        private Vector3 _lockOffset, _rootEstimate;
+        private bool _hasRootEstimate;
         private int _frameId;
         private long _timestamp;
         private float _height;
@@ -64,7 +66,10 @@ namespace VRCast.Tracking
             internal readonly int Upper, Lower, End;
             internal readonly string A, B, C, Toe;
             internal readonly bool Leg;
-            internal readonly Vector3 BindUpper, BindFoot;
+            internal readonly Vector3 BindUpper, BindFoot, HipToUpper, UpperToLower, LowerToEnd;
+            internal readonly float MinReach, MaxReach;
+            internal Vector3 Plant;
+            internal bool Planted;
             internal readonly FbtLimbChain Chain;
             internal Quaternion LastFoot;
             internal double ToeAt = double.NegativeInfinity;
@@ -72,6 +77,7 @@ namespace VRCast.Tracking
             internal void Reset()
             {
                 Chain.Reset();
+                Planted = false;
                 ToeAt = double.NegativeInfinity;
             }
 
@@ -92,6 +98,15 @@ namespace VRCast.Tracking
                 Vector3 u = Offset(root, bones[Upper], bones[Lower]);
                 Vector3 l = Offset(root, bones[Lower], bones[End]);
                 BindUpper = u.normalized;
+                HipToUpper = bones[Upper] != null && bones[(int)HumanBodyBones.Hips] != null
+                    ? root.InverseTransformVector(bones[Upper].position - bones[(int)HumanBodyBones.Hips].position) : Vector3.zero;
+                UpperToLower = bones[Upper] != null && bones[Lower] != null
+                    ? root.InverseTransformVector(bones[Lower].position - bones[Upper].position) : Vector3.zero;
+                LowerToEnd = bones[Lower] != null && bones[End] != null
+                    ? root.InverseTransformVector(bones[End].position - bones[Lower].position) : Vector3.zero;
+                float a = UpperToLower.magnitude, b = LowerToEnd.magnitude;
+                MinReach = Mathf.Sqrt(Mathf.Max(0f, a*a+b*b+2f*a*b*Mathf.Cos(155f*Mathf.Deg2Rad)));
+                MaxReach = a+b;
                 Chain = new FbtLimbChain(u, l, forward, leg);
                 if (leg)
                 {
@@ -149,6 +164,8 @@ namespace VRCast.Tracking
         {
             _leftArm.Reset(); _rightArm.Reset(); _leftLeg.Reset(); _rightLeg.Reset();
             _motion = default;
+            _lockOffset = Vector3.zero;
+            _hasRootEstimate = false;
             _model = null;
         }
 
@@ -158,9 +175,10 @@ namespace VRCast.Tracking
             Array.Clear(driven, 0, driven.Length);
             hipOffset = Vector3.zero; hasHipOffset = false;
             if (frame == null || !frame.SkeletonOk || !FbtPacket.IsLandmarkModel(frame.Model)) { Reset(); return; }
-            if (_model != frame.Model || _mirror != bodyMirror || _frameId > frame.FrameId ||
+            if (_model != frame.Model || _solved != frame.HumanPoseSolved || _mirror != bodyMirror || _frameId > frame.FrameId ||
                 frame.TimestampNs < _timestamp || frame.TimestampNs - _timestamp > 3000000000L || _height != userHeight) Reset();
-            _model = frame.Model; _mirror = bodyMirror; _frameId = frame.FrameId; _timestamp = frame.TimestampNs; _height = userHeight;
+            float dt = _model == null ? 0f : Mathf.Clamp((frame.TimestampNs - _timestamp) * 1e-9f, 0f, .5f);
+            _solved = frame.HumanPoseSolved; _model = frame.Model; _mirror = bodyMirror; _frameId = frame.FrameId; _timestamp = frame.TimestampNs; _height = userHeight;
             _landmarks.Read(frame, bodyMirror);
             var points = _landmarks.Points;
             var pixels = _landmarks.Pixels;
@@ -177,14 +195,89 @@ namespace VRCast.Tracking
             if (rightHand) SolveSegments(RightHand, across, rootRotations, driven);
 
             // Only a credible ankle can be a support/depth anchor. Raw frame/overlay are never edited.
-            if (!leftFoot) pixels.Remove(_leftLeg.C);
-            if (!rightFoot) pixels.Remove(_rightLeg.C);
+            if (!leftFoot || (_solved && !(bodyMirror ? frame.RightFootContact : frame.LeftFootContact))) pixels.Remove(_leftLeg.C);
+            if (!rightFoot || (_solved && !(bodyMirror ? frame.LeftFootContact : frame.RightFootContact))) pixels.Remove(_rightLeg.C);
             bool head = pixels.TryGetValue("head", out Vector2 headPixel);
             bool hip = pixels.TryGetValue("hips", out Vector2 hipPixel);
             bool left = pixels.TryGetValue(_leftLeg.C, out Vector2 l);
             bool right = pixels.TryGetValue(_rightLeg.C, out Vector2 r);
             float h = MediaPipeFbtLocomotion.EstimateBodyPixelHeight(head, headPixel, hip, hipPixel, left, l, right, r, frame.InputHeight);
             hasHipOffset = MediaPipeFbtLocomotion.TryOffset(ref _motion, points, pixels, frame.InputHeight, h, userHeight, out hipOffset);
+            if (!_solved) return;
+            // Loss of pelvis UV is not a teleport to bind position.
+            hasHipOffset |= _motion.MetresPerPixel > 0f;
+            if (!hasHipOffset) return;
+            // Root translation is derived from raw image pixels, not the filtered hip-relative
+            // actor skeleton. Filter this ONE observable translation before the support solve.
+            if (!_hasRootEstimate) _rootEstimate = hipOffset;
+            else
+            {
+                float rate = Mathf.Lerp(6f, 75f, Mathf.InverseLerp(.002f, .07f, (hipOffset - _rootEstimate).magnitude));
+                _rootEstimate = Vector3.Lerp(_rootEstimate, hipOffset, 1f - Mathf.Exp(-dt * rate));
+            }
+            _hasRootEstimate = true;
+            hipOffset = _rootEstimate;
+            Vector3 sum = Vector3.zero;
+            int count = 0;
+            Plant(_leftLeg, leftFoot && (bodyMirror ? frame.RightFootContact : frame.LeftFootContact),
+                hipOffset, rootRotations, driven, ref sum, ref count);
+            Plant(_rightLeg, rightFoot && (bodyMirror ? frame.LeftFootContact : frame.RightFootContact),
+                hipOffset, rootRotations, driven, ref sum, ref count);
+            // Average any support-leg reach deficits instead of shifting for every foot wobble. Limit translation
+            // for an implausibly proportioned avatar or a monocular contact misclassification.
+            Vector3 target = count > 0 ? Vector3.ClampMagnitude(sum / count, .25f) : Vector3.zero;
+            _lockOffset = Vector3.Lerp(_lockOffset, target, 1f - Mathf.Exp(-(count == 0 ? 8f : 11f) * dt));
+            hipOffset += _lockOffset;
+            // A root-only correction cannot simultaneously pin two differently proportioned
+            // avatar legs. Solve the remaining error on each planted chain in its bend plane.
+            PinAnkle(_leftLeg, hipOffset, rootRotations, driven);
+            PinAnkle(_rightLeg, hipOffset, rootRotations, driven);
+        }
+
+        private void Plant(Limb leg, bool contact, Vector3 rootOffset, Quaternion[] rotations, bool[] driven,
+            ref Vector3 sum, ref int count)
+        {
+            if (!contact || !driven[leg.Upper] || !driven[leg.Lower]) { leg.Planted = false; return; }
+            int hip = (int)HumanBodyBones.Hips;
+            Quaternion delta = driven[hip] ? rotations[hip] * Quaternion.Inverse(RestRotations[hip]) : Quaternion.identity;
+            Vector3 ankle = rootOffset + delta * leg.HipToUpper
+                + (rotations[leg.Upper] * Quaternion.Inverse(RestRotations[leg.Upper])) * leg.UpperToLower
+                + (rotations[leg.Lower] * Quaternion.Inverse(RestRotations[leg.Lower])) * leg.LowerToEnd;
+            if (!leg.Planted) { leg.Plant = ankle + _lockOffset; leg.Planted = true; }
+            // Preserve measured pelvis movement when IK can reach the planted foot. Only
+            // infeasible reach should translate the whole avatar (which would also shake
+            // an otherwise stationary hand while the camera estimates a knee).
+            Vector3 reach = leg.Plant - (rootOffset + delta * leg.HipToUpper);
+            float length = reach.magnitude;
+            if (length > leg.MaxReach || length < leg.MinReach)
+            {
+                sum += (length - Mathf.Clamp(length,leg.MinReach,leg.MaxReach)) * reach.normalized;
+                count++;
+            }
+        }
+
+        private void PinAnkle(Limb leg, Vector3 rootOffset, Quaternion[] rotations, bool[] driven)
+        {
+            if (!leg.Planted) return;
+            int hip = (int)HumanBodyBones.Hips;
+            Quaternion pelvis = driven[hip] ? rotations[hip] * Quaternion.Inverse(RestRotations[hip]) : Quaternion.identity;
+            Quaternion upper = rotations[leg.Upper] * Quaternion.Inverse(RestRotations[leg.Upper]);
+            Quaternion lower = rotations[leg.Lower] * Quaternion.Inverse(RestRotations[leg.Lower]);
+            Vector3 u = upper * leg.UpperToLower, l = lower * leg.LowerToEnd;
+            Vector3 target = leg.Plant - rootOffset - pelvis * leg.HipToUpper;
+            float a = u.magnitude, b = l.magnitude;
+            if (a < .001f || b < .001f || target.sqrMagnitude < 1e-6f) return;
+            Vector3 axis = target.normalized;
+            float reach = Mathf.Clamp(target.magnitude, Mathf.Max(.001f, leg.MinReach), leg.MaxReach);
+            float along = Mathf.Clamp((a*a-b*b+reach*reach)/(2f*reach),-a,a);
+            Vector3 pole = Vector3.ProjectOnPlane(u, axis);
+            // A noisy almost-straight knee is not a new bend-plane observation.
+            Vector3 forward = Vector3.ProjectOnPlane(pelvis * _forward, axis);
+            if (pole.sqrMagnitude < .0004f && forward.sqrMagnitude > .01f) pole = forward;
+            if (pole.sqrMagnitude < 1e-8f) return;
+            Vector3 knee = axis * along + pole.normalized * Mathf.Sqrt(Mathf.Max(0f, a*a-along*along));
+            rotations[leg.Upper] = Quaternion.FromToRotation(u,knee) * rotations[leg.Upper];
+            rotations[leg.Lower] = Quaternion.FromToRotation(l,axis*reach-knee) * rotations[leg.Lower];
         }
 
         private void SolveSegments(Segment[] segments, FbtTorsoMotion.Across across, Quaternion[] rotations, bool[] driven)
@@ -230,7 +323,19 @@ namespace VRCast.Tracking
             if (b && c) FbtAxes.TryLandmarkOffset(limb.B, limb.C, _landmarks.Points, out l);
             if (a && c) FbtAxes.TryLandmarkOffset(limb.A, limb.C, _landmarks.Points, out end);
             Quaternion body = ParentDelta(limb.Upper, rotations, driven);
-            var evidence = limb.Chain.Solve(u, l, end, torso, time, body, out Quaternion upper, out Quaternion lower);
+            // Do not force the avatar's hidden leg into the solver's neutral fallback when
+            // the user chose idle/animation instead. Keep following a knee still in view.
+            if (frame.HumanPoseSolved && limb.Leg && !stand && _landmarks.Fallback.Contains(limb.C))
+            {
+                if (a && b && !_landmarks.Fallback.Contains(limb.B) && u.sqrMagnitude > 1e-8f)
+                    Set(limb.Upper, FbtLimbChain.Aim(body, limb.BindUpper, u.normalized, Vector3.up), rotations, driven);
+                return false;
+            }
+            Quaternion upper, lower;
+            var evidence = frame.HumanPoseSolved
+                ? (limb.Chain.OrientSolved(u, l, body, out upper, out lower)
+                    ? FbtLimbChain.Evidence.Measured : FbtLimbChain.Evidence.Missing)
+                : limb.Chain.Solve(u, l, end, torso, time, body, out upper, out lower);
             Quaternion yaw = body;
             if (limb.Leg)
             {

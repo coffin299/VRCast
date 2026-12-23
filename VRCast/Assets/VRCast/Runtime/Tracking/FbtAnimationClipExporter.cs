@@ -39,18 +39,45 @@ namespace VRCast.Tracking
 
             var keys = new List<FramePose>();
             long firstTimestamp = -1;
+            FramePose lastValid = null, releaseStart = null;
+            float reacquiredAt = -1f;
+            bool sawPose = false;
             for (int i = 0; i < smoothed.Count; i++)
             {
                 FbtFrame frame = smoothed[i];
-                if (frame == null || !frame.SkeletonOk || !FbtPacket.IsLandmarkModel(frame.Model))
-                {
-                    rig.Reset();
-                    continue;
-                }
+                if (frame == null || !FbtPacket.IsLandmarkModel(frame.Model)
+                    || (!frame.SkeletonOk && !frame.HumanPoseSolved))
+                { rig.Reset(); continue; }
                 long timestamp = Math.Max(0L, frame.TimestampNs);
                 if (firstTimestamp < 0) firstTimestamp = timestamp;
-                FramePose pose = BuildPose(frame, (timestamp - firstTimestamp) / 1e9f, root, bones, rig,
-                    userHeight, restHipsLocal, standWhenFeetHidden, bodyMirror);
+                float time = (timestamp - firstTimestamp) / 1e9f;
+                FramePose pose;
+                if (frame.SkeletonOk)
+                {
+                    sawPose = true;
+                    pose = BuildPose(frame, time, root, bones, rig, userHeight, restHipsLocal, standWhenFeetHidden, bodyMirror);
+                    if (releaseStart != null)
+                    {
+                        if (reacquiredAt < 0f) reacquiredAt = time;
+                        float w = Mathf.Clamp01((time - reacquiredAt + .025f) / .12f);
+                        pose = Mix(time, releaseStart, pose, w);
+                        if (w >= 1f) releaseStart = null;
+                    }
+                    lastValid = pose;
+                }
+                else
+                {
+                    // Do not interpolate from a departing actor to the next sighting across a
+                    // long empty room. These explicit loss keys also preserve the video's timeline.
+                    rig.Reset();
+                    var rest = new Quaternion[bones.Length];
+                    for (int k = 0; k < rest.Length; k++)
+                        rest[k] = bones[k] == null ? Quaternion.identity : bones[k].localRotation;
+                    pose = new FramePose(time, rest, restHipsLocal);
+                    if (lastValid != null) pose = Mix(time, lastValid, pose, Mathf.Clamp01((time - lastValid.Time) / .24f));
+                    releaseStart = pose;
+                    reacquiredAt = -1f;
+                }
                 if (keys.Count > 0)
                 {
                     Quaternion[] previous = keys[keys.Count - 1].Rotations;
@@ -65,10 +92,18 @@ namespace VRCast.Tracking
                 }
                 keys.Add(pose);
             }
-            if (keys.Count == 0)
+            if (!sawPose)
                 throw new InvalidOperationException("The video did not contain a valid body pose.");
 
             WriteClip(path, keys, root, bones);
+        }
+
+        private static FramePose Mix(float time, FramePose from, FramePose to, float weight)
+        {
+            var rotations = new Quaternion[to.Rotations.Length];
+            for (int i = 0; i < rotations.Length; i++)
+                rotations[i] = Quaternion.Slerp(from.Rotations[i], to.Rotations[i], weight);
+            return new FramePose(time, rotations, Vector3.Lerp(from.HipsPosition, to.HipsPosition, weight));
         }
 
         private static FramePose BuildPose(FbtFrame frame, float time, Transform root, Transform[] bones,
