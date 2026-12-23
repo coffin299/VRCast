@@ -27,19 +27,18 @@ namespace VRCast.Tracking
             return l != null && r != null ? root.InverseTransformDirection(r.position - l.position) : Vector3.zero;
         }
 
-        public static Across Measure(Dictionary<string, Vector3> points, Dictionary<string, Vector2> pixels, float mpp)
+        public static Across Measure(Dictionary<string, Vector3> points)
         {
             return new Across
             {
-                Pelvis = Axis("left_upper_leg", "right_upper_leg", points, pixels, mpp),
-                Shoulders = Axis("left_shoulder", "right_shoulder", points, pixels, mpp)
+                Pelvis = Axis("left_upper_leg", "right_upper_leg", points),
+                Shoulders = Axis("left_shoulder", "right_shoulder", points)
             };
         }
 
-        private static Vector3 Axis(string left, string right, Dictionary<string, Vector3> points,
-            Dictionary<string, Vector2> pixels, float mpp)
+        private static Vector3 Axis(string left, string right, Dictionary<string, Vector3> points)
         {
-            FbtAxes.TryLandmarkOffset(left, right, points, pixels, mpp, out Vector3 offset);
+            FbtAxes.TryLandmarkOffset(left, right, points, out Vector3 offset);
             return offset;
         }
 

@@ -49,6 +49,10 @@ namespace VRCast.Tracking
                 return source;
             }
 
+            // A restarted recording or a long gap is not motion between two adjacent samples.
+            if (source.FrameId < _lastFrameId || (_lastTimestampNs > 0 && source.TimestampNs > 0
+                && (source.TimestampNs < _lastTimestampNs || source.TimestampNs - _lastTimestampNs > 3_000_000_000L)))
+                Reset();
             // 同じ番号を二度掛けない
             if (source.FrameId == _lastFrameId)
             {
@@ -88,10 +92,11 @@ namespace VRCast.Tracking
                     if (wrist >= 0)
                     {
                         joint.Position -= source.Joints[wrist].Position;
-                        joint.Pixel -= source.Joints[wrist].Pixel;
+                        joint.PixelMissing |= source.Joints[wrist].PixelMissing;
+                        if (!joint.PixelMissing) joint.Pixel -= source.Joints[wrist].Pixel;
                         joint = Filter(joint, dt);
                         joint.Position += joints[wrist].Position;
-                        joint.Pixel += joints[wrist].Pixel;
+                        if (!joint.PixelMissing) joint.Pixel += joints[wrist].Pixel;
                     }
                     else joint.Tracked = false;
                     joints[i] = joint;
@@ -153,6 +158,11 @@ namespace VRCast.Tracking
         {
             _currentRoles.Add(joint.Role);
             joint.Position = FilterOf(_positions, joint.Role).Filter(joint.Position, dt, PositionCutoff, PositionBeta);
+            if (joint.PixelMissing)
+            {
+                _pixels.Remove(joint.Role);
+                return joint;
+            }
             Vector3 pixel = FilterOf(_pixels, joint.Role).Filter(new Vector3(joint.Pixel.x, joint.Pixel.y, 0f), dt,
                 PixelCutoff, PixelBeta);
             joint.Pixel = new Vector2(pixel.x, pixel.y);

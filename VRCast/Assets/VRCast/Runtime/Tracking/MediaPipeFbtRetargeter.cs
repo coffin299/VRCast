@@ -17,8 +17,11 @@ namespace VRCast.Tracking
         private const float FilterBeta = 0.04f;
         private const float FadeSeconds = 0.2f;
 
-        private FbtUpperLimb _upperLimb;
-        private static readonly Segment[] Segments = CreateSegments();
+        private FbtLandmarkRig _rig;
+        private bool _lastBodyMirror;
+        private bool _resetOnValid;
+        private string _lastModel;
+        private long _lastTimestamp;
 
         private readonly FbtRotationSmoother[] _filters = new FbtRotationSmoother[HumanoidPoseFrame.BoneCount];
         private readonly FbtVectorSmoother _hipFilter = new FbtVectorSmoother();
@@ -27,8 +30,8 @@ namespace VRCast.Tracking
         private Transform _root;
         private Transform[] _bones;
         private int[] _order;
-        private Quaternion[] _restRootRotations;
-        private Vector3[] _restDirections;
+        private int[] _mappedParent;
+        private int[] _filterAnchor;
         private Quaternion[] _prevRotations;
         private Quaternion[] _currRotations;
         private Quaternion[] _displayRotations;
@@ -50,8 +53,6 @@ namespace VRCast.Tracking
         private float _prevArrival;
         private float _currArrival;
         private float _staleAfter = 1f;
-        private MediaPipeFbtLocomotion.RootState _rootMotion;
-        private FbtTorsoMotion.Across _bindAcross;
         private bool[] _wasWritten;
         private int _lastFrame = -1;
         private bool _applied;
@@ -72,8 +73,6 @@ namespace VRCast.Tracking
 
             int count = HumanoidPoseFrame.BoneCount;
             _bones = new Transform[count];
-            _restRootRotations = new Quaternion[count];
-            _restDirections = new Vector3[count];
             _prevRotations = new Quaternion[count];
             _currRotations = new Quaternion[count];
             _displayRotations = new Quaternion[count];
@@ -87,36 +86,10 @@ namespace VRCast.Tracking
             {
                 _filters[i] = new FbtRotationSmoother();
                 _bones[i] = HumanoidRetarget.IsExcluded(i) ? null : animator.GetBoneTransform((HumanBodyBones)i);
-                _restRootRotations[i] = _bones[i] != null
-                    ? Quaternion.Inverse(_root.rotation) * _bones[i].rotation
-                    : Quaternion.identity;
             }
-
-            _upperLimb = new FbtUpperLimb(_root, _bones);
             _order = CreateOrder(_bones, _root);
-            foreach (Segment segment in Segments)
-            {
-                int bone = (int)segment.Bone;
-                Transform start = _bones[bone];
-                if (start == null)
-                {
-                    continue;
-                }
-
-                // 指先は子ボーンが無いので、親からこのボーンへの向きを使う
-                Transform end = segment.Child != HumanBodyBones.LastBone ? _bones[(int)segment.Child] : null;
-                Vector3 direction = end != null ? end.position - start.position : Vector3.zero;
-                if (direction.sqrMagnitude < 1e-8f)
-                {
-                    int parent = HumanoidRetarget.Parent[bone];
-                    direction = parent >= 0 && _bones[parent] != null
-                        ? start.position - _bones[parent].position
-                        : start.forward;
-                }
-
-                _restDirections[bone] = _root.InverseTransformDirection(direction.normalized);
-            }
-
+            _mappedParent = CreateMappedParents(_bones, _root);
+            _filterAnchor = new int[count];
             Transform hips = _bones[(int)HumanBodyBones.Hips];
             if (hips == null)
             {
@@ -125,7 +98,7 @@ namespace VRCast.Tracking
                 return;
             }
 
-            _bindAcross = FbtTorsoMotion.Bind(_root, _bones);
+            _rig = new FbtLandmarkRig(_root, _bones);
         }
 
         private void Update()
@@ -162,16 +135,31 @@ namespace VRCast.Tracking
 
             bool allowed = !Suspended && _settings.experimentalFbtEnabled;
             FbtFrame frame = null;
-            bool received = allowed && _source != null && _source.TryGetFrame(out frame)
-                && frame.SkeletonOk && FbtPacket.IsLandmarkModel(frame.Model);
+            bool hasPacket = allowed && _source != null && _source.TryGetFrame(out frame) && frame != null;
+            bool received = hasPacket && frame.SkeletonOk && FbtPacket.IsLandmarkModel(frame.Model);
             if (!allowed)
             {
                 _lastFrame = -1;
+                _resetOnValid = false;
                 ClearSamples();
             }
-            else if (received && frame.FrameId != _lastFrame)
+            else if (!received)
             {
-                if (_hasCurrSample && Time.unscaledTime - _currArrival > _staleAfter) ClearSamples();
+                // Keep displaying/fading the prior pose while lost. A positive loss packet
+                // (or an emptied buffer during restart) invalidates the pose history for
+                // the *next* sample, even when the interruption is shorter than the fade.
+                if (hasPacket || _hasCurrSample) _resetOnValid = true;
+            }
+            else if (frame.FrameId != _lastFrame || _resetOnValid || frame.Model != _lastModel)
+            {
+                bool timelineBreak = frame.FrameId < _lastFrame || (_lastTimestamp > 0 && frame.TimestampNs > 0
+                    && (frame.TimestampNs < _lastTimestamp || frame.TimestampNs - _lastTimestamp > 3000000000L));
+                if (_resetOnValid || timelineBreak || _lastModel != frame.Model || _lastBodyMirror != _settings.BodyMirror
+                    || (_hasCurrSample && Time.unscaledTime - _currArrival > _staleAfter)) ClearSamples();
+                _resetOnValid = false;
+                _lastBodyMirror = _settings.BodyMirror;
+                _lastModel = frame.Model;
+                _lastTimestamp = frame.TimestampNs;
                 _lastFrame = frame.FrameId;
                 PushSample(frame);
             }
@@ -200,13 +188,13 @@ namespace VRCast.Tracking
             {
                 // An early packet may interrupt the blend: start at what is on screen now, not its old endpoint.
                 BlendSamples();
-                CopySample(_displayRotations, _currDrive, _displayHipOffset, _currHasHip, _currArrival,
+                CopySample(_displayRotations, _displayDrive, _displayHipOffset, _displayHasHip, _currArrival,
                     _prevRotations, _prevDrive, ref _prevHipOffset, ref _prevHasHip, ref _prevArrival);
                 _hasPrevSample = true;
             }
 
-            Array.Clear(_currDrive, 0, _currDrive.Length);
-            SolvePose(frame, _currRotations, _currDrive, out _currHipOffset, out _currHasHip);
+            _rig.Solve(frame, _settings.BodyMirror, _settings.experimentalFbtUserHeight,
+                _settings.experimentalFbtStandWhenFeetHidden, _currRotations, _currDrive, out _currHipOffset, out _currHasHip);
             // A slow CPU backend may legitimately take more than one second between samples.
             float samplePeriod = _hasCurrSample ? Time.unscaledTime - _currArrival : 0f;
             _staleAfter = Mathf.Clamp(3f * Mathf.Max(samplePeriod, frame.InferenceMilliseconds * 0.001f), 1f, 8f);
@@ -220,7 +208,7 @@ namespace VRCast.Tracking
             _hasCurrSample = false;
             _prevHasHip = false;
             _currHasHip = false;
-            _rootMotion = default;
+            _rig?.Reset();
             _hipFilter.Reset();
             for (int i = 0; i < _filters.Length; i++)
             {
@@ -241,14 +229,17 @@ namespace VRCast.Tracking
                 alpha = MediaPipeFbtLocomotion.InterpolationAlpha(Time.unscaledTime, _prevArrival, _currArrival);
             }
 
-            for (int i = 0; i < _displayRotations.Length; i++)
+            foreach (int i in _order)
             {
                 bool prev = _hasPrevSample && _prevDrive[i];
                 bool curr = _currDrive[i];
                 _displayDrive[i] = curr || (prev && alpha < 1f);
                 if (prev && curr)
                 {
-                    _displayRotations[i] = Quaternion.Slerp(_prevRotations[i], _currRotations[i], alpha);
+                    int p = Anchor(i, _prevDrive, _currDrive);
+                    _displayRotations[i] = p < 0 ? Quaternion.Slerp(_prevRotations[i], _currRotations[i], alpha)
+                        : BlendRelative(_displayRotations[p], _prevRotations[p], _prevRotations[i],
+                            _currRotations[p], _currRotations[i], alpha);
                 }
                 else if (curr)
                 {
@@ -281,93 +272,32 @@ namespace VRCast.Tracking
             }
         }
 
-        private void SolvePose(FbtFrame frame, Quaternion[] targetRotations, bool[] drive,
-            out Vector3 hipOffset, out bool hasHipOffset)
-        {
-            hipOffset = Vector3.zero;
-            hasHipOffset = false;
-            var points = new Dictionary<string, Vector3>(frame.Joints.Length);
-            var pixels = new Dictionary<string, Vector2>(frame.Joints.Length);
-            foreach (FbtJoint joint in frame.Joints)
-            {
-                if (joint.Tracked && !string.IsNullOrEmpty(joint.Role))
-                {
-                    points[joint.Role] = joint.Position;
-                    pixels[joint.Role] = joint.Pixel;
-                }
-            }
-
-            bool hasBodyHead = pixels.TryGetValue("head", out Vector2 bodyHead);
-            bool hasBodyHip = pixels.TryGetValue("hips", out Vector2 bodyHip);
-            bool hasBodyLeftFoot = pixels.TryGetValue("left_foot", out Vector2 bodyLeftFoot);
-            bool hasBodyRightFoot = pixels.TryGetValue("right_foot", out Vector2 bodyRightFoot);
-            bool feetUsable = MediaPipeFbtLocomotion.FeetUsable(hasBodyHip, bodyHip, hasBodyHead, bodyHead,
-                hasBodyLeftFoot, bodyLeftFoot, hasBodyRightFoot, bodyRightFoot, frame.InputHeight);
-            float bodyPixelHeight = MediaPipeFbtLocomotion.EstimateBodyPixelHeight(
-                hasBodyHead, bodyHead, hasBodyHip, bodyHip, hasBodyLeftFoot, bodyLeftFoot, hasBodyRightFoot,
-                bodyRightFoot, frame.InputHeight);
-
-            float mpp = bodyPixelHeight > 8f ? _settings.experimentalFbtUserHeight / bodyPixelHeight : 0f;
-            var observedAcross = FbtTorsoMotion.Measure(points, pixels, mpp);
-            bool standLegs = _settings.experimentalFbtStandWhenFeetHidden && !feetUsable;
-            foreach (Segment segment in Segments)
-            {
-                int bone = (int)segment.Bone;
-                if (_bones[bone] == null)
-                {
-                    continue;
-                }
-
-                // 足が見えないときは、脚だけ読込時の直立へ戻す
-                if (standLegs && MediaPipeFbtLocomotion.IsLegBone(segment.Bone))
-                {
-                    targetRotations[bone] = _restRootRotations[bone];
-                    drive[bone] = true;
-                    continue;
-                }
-
-                Vector3 restDirection = _restDirections[bone];
-                if (restDirection.sqrMagnitude < 1e-7f
-                    || !FbtAxes.TryLandmarkOffset(segment.Start, segment.End, points, pixels, mpp, out Vector3 offset))
-                    continue;
-
-                Vector3 targetDirection = offset.normalized;
-                if (_upperLimb.TrySolve(segment.Bone, restDirection, targetDirection, Quaternion.identity,
-                    targetRotations, drive, _restRootRotations, points, pixels, mpp, out Quaternion arm))
-                {
-                    targetRotations[bone] = arm;
-                    drive[bone] = true;
-                    continue;
-                }
-                Quaternion swing = Quaternion.FromToRotation(restDirection, targetDirection);
-                if (FbtTorsoMotion.TrySolve(segment.Bone, _bindAcross, observedAcross, restDirection,
-                    targetDirection, out Quaternion torso)) swing = torso;
-                targetRotations[bone] = swing * _restRootRotations[bone];
-                drive[bone] = true;
-            }
-
-            hasHipOffset = MediaPipeFbtLocomotion.TryOffset(ref _rootMotion, points, pixels, frame.InputHeight,
-                bodyPixelHeight, _settings.experimentalFbtUserHeight, out hipOffset);
-        }
-
         private void Apply()
         {
             foreach (int bone in _order)
             {
                 Transform targetBone = _bones[bone];
-                if (targetBone == null || !_displayDrive[bone])
+                if (targetBone == null) continue;
+                if (!_displayDrive[bone])
                 {
+                    _filters[bone].Reset(); // do not ease in from an unrelated pre-occlusion pose
                     continue;
                 }
 
-                Quaternion filtered = _filters[bone].Filter(_displayRotations[bone], Time.deltaTime,
-                    FilterCutoff, FilterBeta);
-                Quaternion targetWorld = _root.rotation * Quaternion.Slerp(
-                    _restRootRotations[bone], filtered, _weight);
+                // Filter joint motion in its tracked parent's frame, not the same global turn
+                // separately at hip, thigh and shin. Thus different cutoffs cannot twist a knee.
+                int p = Anchor(bone, _displayDrive);
+                if (_filterAnchor[bone] != p) _filters[bone].Reset();
+                _filterAnchor[bone] = p;
+                Quaternion relative = p < 0 ? _displayRotations[bone]
+                    : Quaternion.Inverse(_displayRotations[p]) * _displayRotations[bone];
+                Quaternion filtered = _filters[bone].Filter(relative, Time.deltaTime, FilterCutoff, FilterBeta);
+                Quaternion targetWorld = (p < 0 ? _root.rotation : _bones[p].rotation) * filtered;
                 _baseRotations[bone] = targetBone.localRotation;
-                targetBone.localRotation = targetBone.parent != null
-                    ? Quaternion.Inverse(targetBone.parent.rotation) * targetWorld
-                    : targetWorld;
+                Quaternion local = targetBone.parent != null
+                    ? Quaternion.Inverse(targetBone.parent.rotation) * targetWorld : targetWorld;
+                // Fade to/from what the animator actually authored this frame, not a cached bind pose.
+                targetBone.localRotation = Quaternion.Slerp(_baseRotations[bone], local, _weight);
                 _writtenRotations[bone] = targetBone.localRotation;
                 _wasWritten[bone] = true;
             }
@@ -401,6 +331,36 @@ namespace VRCast.Tracking
             dstArrival = srcArrival;
         }
 
+        internal static Quaternion BlendRelative(Quaternion displayedParent, Quaternion oldParent, Quaternion oldBone,
+            Quaternion newParent, Quaternion newBone, float alpha)
+        {
+            return displayedParent * Quaternion.Slerp(Quaternion.Inverse(oldParent) * oldBone,
+                Quaternion.Inverse(newParent) * newBone, alpha);
+        }
+
+        private int Anchor(int i, bool[] visible, bool[] alsoVisible = null)
+        {
+            int p = _mappedParent[i];
+            while (p >= 0 && (!visible[p] || (alsoVisible != null && !alsoVisible[p]))) p = _mappedParent[p];
+            return p;
+        }
+
+        private static int[] CreateMappedParents(Transform[] bones, Transform root)
+        {
+            // Actual ancestry, not just the Humanoid enum: optional chest/shoulder bones may
+            // be absent, and real avatars often insert unmapped twist and offset transforms.
+            var ids = new Dictionary<Transform, int>();
+            for (int i = 0; i < bones.Length; ++i) if (bones[i] != null) ids[bones[i]] = i;
+            var result = new int[bones.Length];
+            for (int i = 0; i < bones.Length; ++i)
+            {
+                result[i] = -1;
+                for (Transform t = bones[i] != null ? bones[i].parent : null; t != null && t != root; t = t.parent)
+                    if (ids.TryGetValue(t, out int p)) { result[i] = p; break; }
+            }
+            return result;
+        }
+
         private static int[] CreateOrder(Transform[] bones, Transform root)
         {
             var order = new List<int>();
@@ -419,68 +379,6 @@ namespace VRCast.Tracking
             }
             order.Sort((a, b) => depths[a] != depths[b] ? depths[a].CompareTo(depths[b]) : a.CompareTo(b));
             return order.ToArray();
-        }
-
-        /// <summary>体・手・指のセグメント。手は手首から中指の付け根、指先は子ボーン無し。</summary>
-        private static Segment[] CreateSegments()
-        {
-            var segments = new List<Segment>
-            {
-                new Segment(HumanBodyBones.Hips, "hips", "spine", HumanBodyBones.Spine),
-                new Segment(HumanBodyBones.Spine, "spine", "chest", HumanBodyBones.Chest),
-                new Segment(HumanBodyBones.Chest, "chest", "upper_chest", HumanBodyBones.UpperChest),
-                new Segment(HumanBodyBones.UpperChest, "upper_chest", "neck", HumanBodyBones.Neck),
-                new Segment(HumanBodyBones.LeftShoulder, "upper_chest", "left_shoulder", HumanBodyBones.LeftUpperArm),
-                new Segment(HumanBodyBones.RightShoulder, "upper_chest", "right_shoulder", HumanBodyBones.RightUpperArm),
-                new Segment(HumanBodyBones.LeftUpperArm, "left_shoulder", "left_upper_arm", HumanBodyBones.LeftLowerArm),
-                new Segment(HumanBodyBones.RightUpperArm, "right_shoulder", "right_upper_arm", HumanBodyBones.RightLowerArm),
-                new Segment(HumanBodyBones.LeftLowerArm, "left_upper_arm", "left_lower_arm", HumanBodyBones.LeftHand),
-                new Segment(HumanBodyBones.RightLowerArm, "right_upper_arm", "right_lower_arm", HumanBodyBones.RightHand),
-                new Segment(HumanBodyBones.LeftHand, "left_lower_arm", "left_middle_proximal", HumanBodyBones.LeftMiddleProximal),
-                new Segment(HumanBodyBones.RightHand, "right_lower_arm", "right_middle_proximal", HumanBodyBones.RightMiddleProximal),
-                new Segment(HumanBodyBones.LeftUpperLeg, "left_upper_leg", "left_lower_leg", HumanBodyBones.LeftLowerLeg),
-                new Segment(HumanBodyBones.RightUpperLeg, "right_upper_leg", "right_lower_leg", HumanBodyBones.RightLowerLeg),
-                new Segment(HumanBodyBones.LeftLowerLeg, "left_lower_leg", "left_foot", HumanBodyBones.LeftFoot),
-                new Segment(HumanBodyBones.RightLowerLeg, "right_lower_leg", "right_foot", HumanBodyBones.RightFoot),
-                new Segment(HumanBodyBones.LeftFoot, "left_foot", "left_toes", HumanBodyBones.LeftToes),
-                new Segment(HumanBodyBones.RightFoot, "right_foot", "right_toes", HumanBodyBones.RightToes),
-            };
-            AddFingers(segments, "left", HumanBodyBones.LeftThumbProximal);
-            AddFingers(segments, "right", HumanBodyBones.RightThumbProximal);
-            return segments.ToArray();
-        }
-
-        private static void AddFingers(List<Segment> segments, string side, HumanBodyBones start)
-        {
-            string[] fingers = { "thumb", "index", "middle", "ring", "little" };
-            int bone = (int)start;
-            for (int finger = 0; finger < fingers.Length; finger++)
-            {
-                string prefix = side + "_" + fingers[finger];
-                segments.Add(new Segment((HumanBodyBones)bone, prefix + "_proximal", prefix + "_intermediate",
-                    (HumanBodyBones)(bone + 1)));
-                segments.Add(new Segment((HumanBodyBones)(bone + 1), prefix + "_intermediate", prefix + "_distal",
-                    (HumanBodyBones)(bone + 2)));
-                segments.Add(new Segment((HumanBodyBones)(bone + 2), prefix + "_distal", prefix + "_tip",
-                    HumanBodyBones.LastBone));
-                bone += 3;
-            }
-        }
-
-        private readonly struct Segment
-        {
-            public readonly HumanBodyBones Bone;
-            public readonly string Start;
-            public readonly string End;
-            public readonly HumanBodyBones Child;
-
-            public Segment(HumanBodyBones bone, string start, string end, HumanBodyBones child)
-            {
-                Bone = bone;
-                Start = start;
-                End = end;
-                Child = child;
-            }
         }
     }
 }

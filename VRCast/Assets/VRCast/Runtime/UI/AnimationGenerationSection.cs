@@ -238,7 +238,7 @@ namespace VRCast.UI
                 if (avatar == null || avatar != _targetAvatar || !avatar.IsHumanoid)
                     throw new InvalidOperationException("The target avatar changed during video analysis. Start again with the intended Humanoid avatar loaded.");
                 FbtAnimationClipExporter.Export(_outputPath, _targetAvatar.Animator, frames, _settings.experimentalFbtUserHeight,
-                    _settings.experimentalFbtStandWhenFeetHidden);
+                    _settings.experimentalFbtStandWhenFeetHidden, _settings.BodyMirror);
                 _status = Loc.T("Saved ", "保存しました: ", "저장됨: ", "已保存：", "已儲存：") + _outputPath;
                 _progress = "100%";
                 _previewPath = _outputPath;

@@ -67,6 +67,8 @@ namespace VRCast.Tracking
         public string Role;
         public Vector3 Position;
         public Vector2 Pixel;
+        // A missing image observation is not the top-left pixel. World-only v1 frames remain usable.
+        public bool PixelMissing;
         public Quaternion Rotation;
         public float Confidence;
         public bool Tracked;
