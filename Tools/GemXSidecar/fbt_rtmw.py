@@ -82,12 +82,29 @@ def _bbox_center_scale(width, height):
     return np.array([width, height], dtype=np.float32) * 0.5, _padded_scale(width, height, 1.25)
 
 
-def _person_crop(pixels, scores, width, height, span, previous):
+def _upper_body_visible(pixels, scores):
+    """Two separated shoulders and an independent head/elbow, not an isolated peak."""
+    if min(scores[5], scores[6]) < .25:
+        return False
+    width = np.linalg.norm(pixels[5] - pixels[6])
+    center = (pixels[5] + pixels[6]) * .5
+    return width >= 10 and any(scores[i] >= .28 and
+                               .15 * width < np.linalg.norm(pixels[i] - center) < 2.6 * width
+                               for i in (0, 7, 8))
+
+
+def _person_crop(pixels, scores, width, height, span, upper_visible, previous):
     """A top-down model needs a person-sized crop. None means search the full image."""
-    if np.min(scores[[5, 6, 11, 12]]) < 0.35:
-        return None
     shoulder = (pixels[5] + pixels[6]) * 0.5
-    hip = (pixels[11] + pixels[12]) * 0.5
+    if np.min(scores[[5, 6, 11, 12]]) >= .35:
+        hip = (pixels[11] + pixels[12]) * .5
+    elif upper_visible and min(scores[5], scores[6]) >= .35:
+        # Frame the visible upper body with room below for returning hips/legs.
+        # This is a window extent, never a measured hip.
+        span = 1.3 * np.linalg.norm(pixels[5] - pixels[6])
+        hip = shoulder + (0, span)
+    else:
+        return None
     # Never tighten the crop onto just the head/trunk when feet or wrists vanish.
     # Leave room for returning limbs, and include visible extended limbs and toes.
     body = pixels[:23][scores[:23] >= 0.35]
@@ -112,32 +129,34 @@ def _person_crop(pixels, scores, width, height, span, previous):
 
 
 def _simcc_maximum(simcc_x, simcc_y, simcc_z):
-    """Location and independent XY/depth evidence from unnormalised SimCC responses.
-
-    Compare peaks outside a small neighbourhood: a broad plateau or another
-    equally plausible mode is not a reliable observation. This is a relative
-    evidence weight, not a calibrated probability. Adjacent bins in a sharp
-    Gaussian are not competing body positions.
-    """
-    def axis(distribution):
-        n = distribution.shape[-1]
+    """Keep the trained XY peak scores; judge missing/ambiguous depth separately."""
+    def maximum(distribution):
         loc = np.argmax(distribution, axis=-1)
         peak = np.take_along_axis(distribution, loc[..., None], axis=-1)[..., 0]
-        outside = np.abs(np.arange(n, dtype=np.int32) - loc[..., None]) > max(2, n // 32)
-        competitor = np.max(distribution, axis=-1, where=outside, initial=-np.inf)
-        finite = np.isfinite(distribution).all(axis=-1)
-        strength = np.clip(peak, 0, 1)
-        # Detect tiny contrast on a near-constant, nonzero pedestal as well.
-        margin = np.where(finite, peak, 0) - np.maximum(0, np.where(finite, competitor, 0))
-        quality = strength * np.clip(margin / np.maximum(np.abs(peak), 1e-6), 0, 1)
-        return loc, np.where(finite & (loc > 0) & (loc < n - 1), quality, 0)
+        usable = np.isfinite(distribution).all(axis=-1) & (loc > 0) & (loc < distribution.shape[-1] - 1)
+        return loc, np.where(usable, np.maximum(0, peak), 0)
 
-    x, cx = axis(simcc_x)
-    y, cy = axis(simcc_y)
-    z, cz = axis(simcc_z)
-    # No depth evidence must not move the joint to the nearest Z boundary or
-    # discard its observed pixel. The centre is only a zero-weight placeholder.
-    z = np.where(cz > 0, z, simcc_z.shape[-1] * 0.5)
+    x, cx = maximum(simcc_x)
+    y, cy = maximum(simcc_y)
+    cx, cy = np.minimum(cx, 1), np.minimum(cy, 1)
+    z, peak = maximum(simcc_z)
+    # A wide *single* hill is typical for real Z. Its flank at a fixed bin
+    # distance is not a second hypothesis. Look beyond the connected half-
+    # height hill for a rival, and reject flat or nearly level distributions.
+    n = simcc_z.shape[-1]
+    bins = np.arange(n, dtype=np.int32)
+    values = np.where(peak[..., None] > 0, simcc_z, 0)
+    base = np.maximum(0, values.min(axis=-1))
+    contrast = peak - base
+    low = values < (base + .5 * contrast)[..., None]
+    left = np.where(low & (bins < z[..., None]), bins, -1).max(axis=-1)
+    right = np.where(low & (bins > z[..., None]), bins, n).min(axis=-1)
+    outside = (bins < left[..., None]) | (bins > right[..., None])
+    rival = np.maximum(base, np.max(values, where=outside, initial=0., axis=-1))
+    margin = np.clip((peak - rival) / np.maximum(.30 * peak, 1e-6), 0, 1)
+    top_width = np.count_nonzero(values >= (peak - .03 * contrast)[..., None], axis=-1)
+    cz = np.where(top_width <= max(3, n // 10), np.minimum(peak, 1) * margin, 0)
+    z = np.where(cz > 0, z, n * .5)
     return np.stack((x, y, z), axis=-1).astype(np.float32), np.minimum(cx, cy), cz
 
 
@@ -275,26 +294,31 @@ class RtmwEngine:
         inside = (np.all((pixels >= 0) & (pixels < (width, height)), axis=1)
                   & np.all((keypoints[:, :2] >= 1) & (keypoints[:, :2] < np.array(_INPUT_SIZE) - 1), axis=1))
         scores = np.where(inside, scores[0], 0.0)
-        torso_span = max(np.linalg.norm((pixels[5] + pixels[6] - pixels[11] - pixels[12]) * 0.5),
-                         np.linalg.norm(pixels[5] - pixels[6]))
-        if torso_span < 10.0:
+        full = np.min(scores[[5, 6, 11, 12]]) >= .25
+        torso_span = 0.
+        if full:
+            torso_span = max(np.linalg.norm((pixels[5] + pixels[6] - pixels[11] - pixels[12]) * .5),
+                             np.linalg.norm(pixels[5] - pixels[6]))
+        if full and torso_span < 10.0:
             # Several high scores on effectively one spot cannot anchor a 3D
             # body (or a crop); look again rather than drive a collapsed rig.
             scores[[5, 6, 11, 12]] = 0
-        if max(scores[5], scores[6]) >= .25 and max(scores[11], scores[12]) >= .25:
+            full = False
+        upper = _upper_body_visible(pixels, scores)
+        if upper or (max(scores[5], scores[6]) >= .25 and max(scores[11], scores[12]) >= .25):
             self._last_anchor = now
         depth_scores = np.minimum(depth_scores[0], scores)
         joints = self._joints(keypoints, scores, pixels, depth_scores)
-        skeleton_ok = bool(np.min(scores[[5, 6, 11, 12]]) >= 0.25)
-        # One forward pass per camera frame. A lost torso restores full-frame
+        skeleton_ok = bool(full or upper)
+        # One forward pass per camera frame. No supported torso restores full-frame
         # search on the next frame instead of perpetuating an empty crop.
-        self._crop = _person_crop(pixels, scores, width, height, torso_span, self._crop)
+        self._crop = _person_crop(pixels, scores, width, height, torso_span, upper, self._crop)
         self.initializing = False
         if measure:
             self._report(f"First frame: RTMW3D-X finished ({pose_ms:.0f} ms)")
         return joints, skeleton_ok, []
 
-    def _torso_scale(self, pixels, keypoints, scores):
+    def _torso_scale(self, pixels, keypoints, scores, depth_scores):
         # Weak-perspective XY scale inferred from a relatively rigid torso,
         # not standing height (which collapses when crouching or off camera).
         # Compensate for depth foreshortening. Ignore nearly axial segments,
@@ -305,7 +329,8 @@ class RtmwEngine:
             for a, b, length in segments:
                 span = np.linalg.norm(pixels[a] - pixels[b])
                 dz = float(keypoints[a, 2] - keypoints[b, 2])
-                if min(scores[a], scores[b]) < 0.25 or span < 8.0 or abs(dz) >= length * 0.9:
+                evidence = min(scores[a], scores[b], depth_scores[a], depth_scores[b])
+                if evidence < .25 or span < 8.0 or abs(dz) >= length * 0.9:
                     continue
                 candidates.append(float(np.sqrt(length * length - dz * dz) / span))
             if candidates:
@@ -314,7 +339,14 @@ class RtmwEngine:
                 old = self._metres_per_pixel
                 self._metres_per_pixel = measured if old is None else old + 0.25 * (measured - old)
                 break
-        return self._metres_per_pixel or 1.7 / max(self.input_height, 170)
+        if self._metres_per_pixel is not None:
+            return self._metres_per_pixel
+        # No trustworthy Z or previous metric scale: a planar shoulder-width
+        # approximation is enough to place visible limbs, even in a wide shot.
+        width = np.linalg.norm(pixels[5] - pixels[6])
+        if min(scores[5], scores[6]) >= .25 and width >= 10:
+            return .38 / width
+        return 1.7 / max(self.input_height, 170)
 
     def _joints(self, keypoints, scores, pixels, depth_scores=None):
         if depth_scores is None:
@@ -327,6 +359,7 @@ class RtmwEngine:
         shoulder_pixel = (pixels[shoulders[0]] + pixels[shoulders[1]]) * 0.5
         ears = (keypoints[3] + keypoints[4]) * 0.5
         ears_pixel = (pixels[3] + pixels[4]) * 0.5
+        metres_per_pixel = self._torso_scale(pixels, keypoints, scores, depth_scores)
         if min(scores[11], scores[12]) >= .25:
             self._root_offsets = {i: hips_pixel - pixels[i] for i in (11, 12, 5, 6) if scores[i] >= .25}
         else:
@@ -335,10 +368,19 @@ class RtmwEngine:
             candidates = [pixels[i] + offset for i, offset in self._root_offsets.items() if scores[i] >= .25]
             if candidates:
                 hips_pixel = np.median(candidates, axis=0)
+            elif max(scores[11], scores[12]) >= .25:
+                i = 11 if scores[11] >= .25 else 12
+                hips_pixel = pixels[i]
+                if min(scores[5], scores[6]) >= .25:
+                    hips_pixel = hips_pixel + (pixels[6] - pixels[5]) * (.355 if i == 11 else -.355)
+            elif min(scores[5], scores[6]) >= .25:
+                # A coordinate origin, not a hip measurement. Never promote
+                # its score or trust a missing hip's arbitrary argmax.
+                hips_pixel = shoulder_pixel + (0, .50 / metres_per_pixel)
             else:
-                scores = np.zeros_like(scores)
-                depth_scores = np.zeros_like(depth_scores)
-        metres_per_pixel = self._torso_scale(pixels, keypoints, np.minimum(scores, depth_scores))
+                # Keep isolated raw image observations; the pose solver still
+                # requires coherent torso geometry to acquire a skeleton.
+                hips_pixel = np.array((self.input_width, self.input_height)) * .5
         # A zero-weight bin for one hip must not shift every healthy Z. RTMW's
         # Z is already root-relative; when neither hip is observed use zero.
         valid_hips = [i for i in (11, 12) if depth_scores[i] >= .25]
