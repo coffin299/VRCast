@@ -126,11 +126,12 @@ class BodyObservationTests(unittest.TestCase):
                 if i not in missing:
                     np.testing.assert_allclose(p['pixel'], POSE[i], atol=3.5)
 
-    def test_unanchored_partial_or_collapsed_person_is_not_used_or_followed(self):
+    def test_isolated_or_collapsed_torso_is_not_used_or_followed(self):
         engine = RtmwEngine(None)
         session = engine._session = MarkerSession()
         engine.infer(marker_frame())
-        _, ok, _ = engine.infer(marker_frame(hidden=(11, 12, 13, 14, 15, 16, 17, 20)))
+        # Two shoulders alone are not enough evidence for an upper-body ROI.
+        _, ok, _ = engine.infer(marker_frame(hidden=set(POSE) - {5, 6}))
         self.assertFalse(ok)
         self.assertTrue(engine.infer(marker_frame(-465))[1])
         session.collapsed_torso = True

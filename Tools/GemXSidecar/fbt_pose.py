@@ -6,7 +6,7 @@ XY root displacement for contact tests; absolute depth/floor are unobservable.
 No avatar proportions, transforms or Unity frame timing enter this solver.
 """
 from collections import deque
-from math import acos, atan2, cos, exp, isfinite, pi, sin, sqrt
+from math import acos, atan2, cos, exp, hypot, isfinite, pi, sin, sqrt
 from statistics import median
 
 _ZERO = (0., 0., 0.)
@@ -83,6 +83,12 @@ def _values(value, n):
 def _confidence(joint, key):
     value = joint.get(key, joint.get('confidence', 0.))
     return _clip(value, 0., 1.) if isinstance(value, (float, int)) and isfinite(value) else 0.
+
+
+def _observed_distance(a, b, depth_weight):
+    delta = _sub(a, b)
+    # An untrusted Z must not veto otherwise coherent image geometry at startup.
+    return _norm(delta) if depth_weight >= .25 else hypot(delta[0], delta[1])
 
 
 class _Point:
@@ -468,8 +474,9 @@ class TemporalPoseSolver:
         # an isolated wrist/knee cannot keep a stale whole person alive.
         anchors = [observed.get(k) for k in _TORSO]
         visible = [j is not None and j[1] >= .25 for j in anchors]
-        valid_pairs = [_norm(_sub(anchors[i][0],anchors[j][0])) for i in (0,1) for j in (2,3)
-                       if visible[i] and visible[j]]
+        valid_pairs = [_observed_distance(a[0], b[0], min(a[2], b[2]))
+                       for a in anchors[:2] for b in anchors[2:]
+                       if a and b and min(a[1], b[1]) >= .25]
         torso_ok = any(.12 < d < 1.35 for d in valid_pairs)
         # A genuine waist-up capture can have *neither* hip on screen for
         # minutes. Two distinct shoulders plus a separated head or elbow are
@@ -477,10 +484,11 @@ class TemporalPoseSolver:
         waist_up = False
         if all(visible[:2]):
             centre = _mix(anchors[0][0], anchors[1][0], .5)
-            width = _norm(_sub(anchors[0][0],anchors[1][0]))
+            center_z = min(anchors[0][2], anchors[1][2])
+            width = _observed_distance(anchors[0][0], anchors[1][0], center_z)
             waist_up = (.08 < width < .75 and any(
                 k in observed and observed[k][1] >= .28 and
-                .055 < _norm(_sub(observed[k][0],centre)) < 1.
+                .055 < _observed_distance(observed[k][0], centre, min(center_z, observed[k][2])) < 1.
                 for k in ('head','left_upper_arm','right_upper_arm')))
             if waist_up and not any(visible[2:]):
                 # Some decoders subtract the coordinates of a missing hip.
@@ -493,6 +501,8 @@ class TemporalPoseSolver:
                     self._size = _clip(1.29*width,.28,.72)
                     target = _mul(self._down,-self._size)
                 offset = _sub(target,centre)
+                if center_z < .25:
+                    offset = (offset[0], offset[1], 0.)
                 observed = {k:(_add(v[0],offset), *v[1:]) for k,v in observed.items()}
         if (torso_ok and (self.has_pose or all(visible))) or waist_up:
             self._torso_seen = now
