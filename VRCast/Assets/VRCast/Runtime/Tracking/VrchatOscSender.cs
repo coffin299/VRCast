@@ -28,6 +28,9 @@ namespace VRCast.Tracking
         private Quaternion _headNeutral = Quaternion.identity;
         private bool _headCalibrated;
 
+        // 送信開始を一度だけログへ出す
+        private bool _loggedSend;
+
         // 直前に送った点と、残している秒数
         private readonly VrchatOscTracker[] _latest = new VrchatOscTracker[VrchatOscPose.Count];
         private readonly VrchatOscTracker[] _held = new VrchatOscTracker[VrchatOscPose.Count];
@@ -68,6 +71,7 @@ namespace VRCast.Tracking
                 // 送信を止めたら正面と保持を捨てる
                 Close();
                 _headCalibrated = false;
+                _loggedSend = false;
                 Status = string.Empty;
                 return;
             }
@@ -140,6 +144,12 @@ namespace VRCast.Tracking
 
             SendHeld();
             Status = "sending";
+            if (!_loggedSend)
+            {
+                // 送り始めた宛先を一度だけ残す
+                _loggedSend = true;
+                VRCastLog.Info("Tracking", $"VRChat OSC sending to {_openedAddress}:{_openedPort}");
+            }
         }
 
         private void HoldAndSend()

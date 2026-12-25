@@ -24,6 +24,9 @@ namespace VRCast.UI
         // 入力途中の VRChat OSC ポート
         private string _vrchatPortInput;
 
+        // 入力途中のカメラ画角
+        private string _lensFovInput;
+
         // 直立キャリブの残り秒数（止まっているときは負）
         private float _uprightRemaining = -1f;
 
@@ -55,6 +58,7 @@ namespace VRCast.UI
             _vrchatOsc = vrchatOsc;
             _settings = settings;
             _vrchatPortInput = settings.trackingVrchatOscPort.ToString();
+            _lensFovInput = settings.trackingLensFov.ToString("F0");
         }
 
         /// <summary>
@@ -63,6 +67,7 @@ namespace VRCast.UI
         public void SyncFromSettings()
         {
             _vrchatPortInput = _settings.trackingVrchatOscPort.ToString();
+            _lensFovInput = _settings.trackingLensFov.ToString("F0");
         }
 
         /// <summary>
@@ -217,11 +222,11 @@ namespace VRCast.UI
                 Loc.T("Send OSC to VRChat", "VRChat に OSC を送る", "VRChat에 OSC 보내기",
                     "向 VRChat 发送 OSC", "向 VRChat 傳送 OSC"));
             GuiControls.Hint(Loc.T(
-                "Sends head, hips, chest, feet, knees and elbows as VRChat OSC trackers. In VRChat, turn OSC on and calibrate the trackers. The default port is 9000.",
-                "頭・腰・胸・足・膝・肘を VRChat の OSC トラッカーとして送ります。VRChat 側で OSC を ON にし、トラッカーをキャリブレーションしてください。ポートの既定は 9000 です。",
-                "머리·허리·가슴·발·무릎·팔꿈치를 VRChat OSC 트래커로 보냅니다. VRChat에서 OSC를 켜고 트래커를 보정하세요. 기본 포트는 9000입니다.",
-                "将头、腰、胸、脚、膝和肘作为 VRChat OSC 追踪器发送。请在 VRChat 中打开 OSC 并校准追踪器。默认端口为 9000。",
-                "將頭、腰、胸、腳、膝和肘作為 VRChat OSC 追蹤器傳送。請在 VRChat 中開啟 OSC 並校正追蹤器。預設連接埠為 9000。"));
+                "Sends head, hips, chest, feet, knees and elbows as VRChat OSC trackers. VRChat must be in VR, with OSC enabled, then calibrate full body. Desktop mode does not apply OSC trackers. The default port is 9000.",
+                "頭・腰・胸・足・膝・肘を VRChat の OSC トラッカーとして送ります。VRChat は VR モードで起動し、OSC を ON にしてから全身をキャリブレーションしてください。デスクトップモードでは OSC トラッカーは反映されません。ポートの既定は 9000 です。",
+                "머리·허리·가슴·발·무릎·팔꿈치를 VRChat OSC 트래커로 보냅니다. VRChat은 VR 모드로 실행하고 OSC를 켠 뒤 전신을 보정하세요. 데스크톱 모드에서는 OSC 트래커가 반영되지 않습니다. 기본 포트는 9000입니다.",
+                "将头、腰、胸、脚、膝和肘作为 VRChat OSC 追踪器发送。请以 VR 模式启动 VRChat，打开 OSC 后再校准全身。桌面模式不会应用 OSC 追踪器。默认端口为 9000。",
+                "將頭、腰、胸、腳、膝和肘作為 VRChat OSC 追蹤器傳送。請以 VR 模式啟動 VRChat，開啟 OSC 後再校正全身。桌面模式不會套用 OSC 追蹤器。預設連接埠為 9000。"));
 
             if (!_settings.trackingVrchatOsc)
             {
@@ -337,16 +342,17 @@ namespace VRCast.UI
 
         private void DrawLens()
         {
-            // 0 で補正なし。端で横向きになるときは画角を合わせる
-            _settings.trackingLensFov = GuiControls.Slider(
+            // スライダーでも欄への入力でも変えられる。0 で補正なし
+            _settings.trackingLensFov = Mathf.Round(GuiControls.SliderOrField(
                 Loc.T("Camera FOV", "カメラの画角", "카메라 화각", "摄像头视野", "攝影機視野"),
-                _settings.trackingLensFov, 0f, 120f, "F0");
+                _settings.trackingLensFov, 0f, 120f, ref _lensFovInput, "fullbody-lens-fov", "F0"));
+            // 数字の直後で折り返さないよう、数字と次の語を離さない
             GuiControls.Hint(Loc.T(
-                "0 turns the correction off. Raise this if standing at the edge of a wide camera makes the avatar turn sideways or drift in a curve.",
-                "0 で補正しません。広角カメラの端で横向きになったり、円くずれるときは、カメラを向いたまま画角を合わせてください。",
-                "0이면 보정하지 않습니다. 광각 카메라 가장자리에서 옆을 보거나 원처럼 어긋나면, 카메라를 본 채로 화각을 맞추세요.",
-                "0 表示不校正。广角摄像头边缘导致侧身或沿弧线偏移时，请面向摄像头调整视野。",
-                "0 表示不校正。廣角攝影機邊緣導致側身或沿弧線偏移時，請面向攝影機調整視野。"));
+                "0\u00A0turns the correction off. Raise this if standing at the edge of a wide camera makes the avatar turn sideways or drift in a curve.",
+                "0\u00A0で補正しません。広角カメラの端で横向きになったり、円くずれるときは、カメラを向いたまま画角を合わせてください。",
+                "0\u00A0이면 보정하지 않습니다. 광각 카메라 가장자리에서 옆을 보거나 원처럼 어긋나면, 카메라를 본 채로 화각을 맞추세요.",
+                "0\u00A0表示不校正。广角摄像头边缘导致侧身或沿弧线偏移时，请面向摄像头调整视野。",
+                "0\u00A0表示不校正。廣角攝影機邊緣導致側身或沿弧線偏移時，請面向攝影機調整視野。"));
         }
 
         private void DrawPoseModel()
@@ -373,11 +379,11 @@ namespace VRCast.UI
         {
             // カメラの傾きと直立の基準。押してから 5 秒後に取る（基準の取り方は今までどおり）
             GuiControls.Hint(Loc.T(
-                "Stand straight with both shoulders visible, then press a button. After 5 seconds it records. Align camera tilt is optional and shared with the Tracking tab. Upright calibration sets the current pose as the front.",
-                "両肩が見えるようまっすぐ立ってからボタンを押してください。5 秒後に記録します。カメラの傾きを合わせるは任意で、トラッキングタブと同じ補正です。直立キャリブレーションは今の姿勢を正面にします。",
-                "양어깨가 보이게 바로 선 뒤 버튼을 누르세요. 5초 후 기록합니다. 카메라 기울기 맞추기는 선택이며 트래킹 탭과 같은 보정입니다. 바로 서기 보정은 지금 자세를 정면으로 합니다.",
-                "请露出双肩并站直后再按按钮。5 秒后记录。对齐摄像头倾斜为可选，并与追踪标签页共用。直立校准会把当前姿势设为正面。",
-                "請露出雙肩並站直後再按按鈕。5 秒後記錄。對齊攝影機傾斜為可選，並與追蹤分頁共用。直立校準會把目前姿勢設為正面。"));
+                "Stand straight with both shoulders visible, then press a button. After 5\u00A0seconds it records. Align camera tilt is optional and shared with the Tracking tab. Upright calibration sets the current pose as the front.",
+                "両肩が見えるようまっすぐ立ってからボタンを押してください。5\u00A0秒後に記録します。カメラの傾きを合わせるは任意で、トラッキングタブと同じ補正です。直立キャリブレーションは今の姿勢を正面にします。",
+                "양어깨가 보이게 바로 선 뒤 버튼을 누르세요. 5\u2060초 후 기록합니다. 카메라 기울기 맞추기는 선택이며 트래킹 탭과 같은 보정입니다. 바로 서기 보정은 지금 자세를 정면으로 합니다.",
+                "请露出双肩并站直后再按按钮。5\u00A0秒后记录。对齐摄像头倾斜为可选，并与追踪标签页共用。直立校准会把当前姿势设为正面。",
+                "請露出雙肩並站直後再按按鈕。5\u00A0秒後記錄。對齊攝影機傾斜為可選，並與追蹤分頁共用。直立校準會把目前姿勢設為正面。"));
 
             BodyTrackingFrame bodyFrame = default;
             bool canTilt = (_body != null && _body.TryGetBody(out bodyFrame)
@@ -415,10 +421,10 @@ namespace VRCast.UI
                 int tiltSeconds = Mathf.CeilToInt(_tiltCalibration.Remaining);
                 GuiControls.Hint(Loc.T(
                     $"Stand straight. Recording in {tiltSeconds}...",
-                    $"まっすぐ立ってください。{tiltSeconds} 秒後に記録します…",
+                    $"まっすぐ立ってください。{tiltSeconds}\u00A0秒後に記録します…",
                     $"바로 서 주세요. {tiltSeconds}초 후 기록합니다…",
                     $"请站直。{tiltSeconds} 秒后记录…",
-                    $"請站直。{tiltSeconds} 秒後記錄…"));
+                    $"請站直。{tiltSeconds}\u00A0秒後記錄…"));
             }
 
             BodyTrackingFrame uprightFrame = default;
@@ -446,10 +452,10 @@ namespace VRCast.UI
                 int uprightSeconds = Mathf.CeilToInt(UprightCalibrationRemaining);
                 GuiControls.Hint(Loc.T(
                     $"Stand straight. Recording in {uprightSeconds}...",
-                    $"まっすぐ立ってください。{uprightSeconds} 秒後に記録します…",
+                    $"まっすぐ立ってください。{uprightSeconds}\u00A0秒後に記録します…",
                     $"바로 서 주세요. {uprightSeconds}초 후 기록합니다…",
                     $"请站直。{uprightSeconds} 秒后记录…",
-                    $"請站直。{uprightSeconds} 秒後記錄…"));
+                    $"請站直。{uprightSeconds}\u00A0秒後記錄…"));
             }
         }
 
@@ -516,8 +522,8 @@ namespace VRCast.UI
                 "请站直\n（露出双肩）",
                 "請站直\n（露出雙肩）"), _uprightPromptStyle);
             int seconds = Mathf.CeilToInt(_uprightOverlaySection.UprightCalibrationRemaining);
-            GUILayout.Label(Loc.T($"Recording in {seconds}...", $"{seconds} 秒後に記録します…",
-                $"{seconds}초 후 기록합니다…", $"{seconds} 秒后开始记录…", $"{seconds} 秒後開始記錄…"),
+            GUILayout.Label(Loc.T($"Recording in {seconds}...", $"{seconds}\u00A0秒後に記録します…",
+                $"{seconds}\u2060초 후 기록합니다…", $"{seconds}\u00A0秒后开始记录…", $"{seconds}\u00A0秒後開始記錄…"),
                 theme != null ? theme.Centered : GUI.skin.label);
             GUILayout.FlexibleSpace();
         }
