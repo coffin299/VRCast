@@ -27,6 +27,16 @@ namespace VRCast.Tracking
         public static bool TryCameraPosition(
             float imageX, float imageY, float imageWidth, float worldWidth, float aspect, out Vector3 camera)
         {
+            return TryCameraPosition(imageX, imageY, imageWidth, worldWidth, aspect, 0f, out camera);
+        }
+
+        /// <summary>
+        /// 画角があるときは、画面端の見え方を角度に直してから位置を戻す。
+        /// </summary>
+        public static bool TryCameraPosition(
+            float imageX, float imageY, float imageWidth, float worldWidth, float aspect, float fovDegrees,
+            out Vector3 camera)
+        {
             camera = Vector3.zero;
 
             // 肩幅が潰れている・実寸が短すぎるときは復元しない
@@ -38,6 +48,11 @@ namespace VRCast.Tracking
             // 縦横比が不正なら 16:9 とみなす（幅 / 高さ）
             float usedAspect = aspect > 0.1f ? aspect : DefaultAspect;
 
+            if (fovDegrees >= LensCorrection.MinFov)
+            {
+                return TryAngularPosition(imageX, imageY, imageWidth, worldWidth, usedAspect, fovDegrees, out camera);
+            }
+
             // 画像の横 1.0 が何 m か。縦 1.0 は画面が横長なほど短いので縦横比で割る
             float metersPerX = worldWidth / imageWidth;
             float metersPerY = metersPerX / usedAspect;
@@ -47,6 +62,34 @@ namespace VRCast.Tracking
             float y = -(imageY - 0.5f) * metersPerY;
             float z = worldWidth / (imageWidth * DepthFactor);
             camera = new Vector3(x, y, z);
+            return true;
+        }
+
+        private static bool TryAngularPosition(
+            float imageX, float imageY, float imageWidth, float worldWidth, float aspect, float fovDegrees,
+            out Vector3 camera)
+        {
+            camera = Vector3.zero;
+
+            // 肩の左右を体の中心から振り分け、それぞれの視線角の差を肩幅の角度にする
+            float half = imageWidth * 0.5f;
+            float leftYaw = LensCorrection.ViewYawRadians(imageX - half, fovDegrees);
+            float rightYaw = LensCorrection.ViewYawRadians(imageX + half, fovDegrees);
+            float angularWidth = Mathf.Abs(rightYaw - leftYaw);
+            if (angularWidth < 1e-4f)
+            {
+                return false;
+            }
+
+            // 実寸の肩幅と角度から、カメラからの距離を出す
+            float radial = worldWidth / angularWidth;
+            float yaw = LensCorrection.ViewYawRadians(imageX, fovDegrees);
+            float pitch = LensCorrection.ViewPitchRadians(imageY, aspect, fovDegrees);
+            float flat = radial * Mathf.Cos(pitch);
+            camera = new Vector3(
+                flat * Mathf.Sin(yaw),
+                radial * Mathf.Sin(pitch),
+                flat * Mathf.Cos(yaw));
             return true;
         }
 

@@ -91,6 +91,14 @@ namespace VRCast.Tracking
 
         // 直前の部屋位置が腰原点だったか。切り替わっても歩いた距離は残す
         private bool _walkRootFromHips;
+
+        // 部屋位置のなめらかな追従。なしのときは使わない
+        private Vector3 _smoothCamera;
+        private bool _hasSmoothCamera;
+
+        // 上半身の向きのなめらかな追従
+        private Quaternion _spineSmooth = Quaternion.identity;
+        private bool _spineSmoothTaken;
         private bool _hipMoved;
         private bool _hipPositionTaken;
         private Vector3 _walkNeutral;
@@ -157,6 +165,8 @@ namespace VRCast.Tracking
             _shoulderCalibrated = false;
             _walkCalibrated = false;
             _rootMissing = false;
+            _hasSmoothCamera = false;
+            _spineSmoothTaken = false;
             _floorTaken = false;
             if (_engaged)
             {
@@ -319,6 +329,8 @@ namespace VRCast.Tracking
 
                     _engaged = false;
                     _hasHipDirection = false;
+                    _hasSmoothCamera = false;
+                    _spineSmoothTaken = false;
                     _hipMoved = false;
                     _gaitPhase = 0f;
                     _gaitWeight = 0f;
@@ -339,7 +351,7 @@ namespace VRCast.Tracking
 
             // 腰の向きと位置を合わせてから胴と脚を合わせる（後から腰を動かすと、合わせた足がずれる）
             UpdatePitch(frame, received);
-            ApplyHipPose();
+            ApplyHipPose(frame);
             Vector3 previousWalk = _walkOffset;
             ApplyWalk(frame, received);
             UpdateGait(previousWalk);
@@ -369,7 +381,9 @@ namespace VRCast.Tracking
                 return;
             }
 
-            leg.Path.SmoothTimeFloor = MotionSmoothingLevels.ArmSmoothTimeFloor(_settings.trackingSmoothing);
+            // 全身のスムージングが高いほど、脚の点を遅く寄せる
+            leg.Path.SmoothTimeFloor = Mathf.Max(
+                MotionSmoothingLevels.ArmSmoothTimeFloor(_settings.trackingSmoothing), BodySmoothSeconds());
 
             // 脚の可視度は取得と解放で閾値を分ける（腕の判定は変えない）
             bool rawVisible = false;
@@ -482,7 +496,9 @@ namespace VRCast.Tracking
         private void UpdateHips(
             LegTrackingData left, LegTrackingData right, BodyTrackingFrame frame, bool received, bool fresh, float now)
         {
-            _hipLine.SmoothTimeFloor = MotionSmoothingLevels.ArmSmoothTimeFloor(_settings.trackingSmoothing);
+            // 全身のスムージングが高いほど、腰の線を遅く寄せる
+            _hipLine.SmoothTimeFloor = Mathf.Max(
+                MotionSmoothingLevels.ArmSmoothTimeFloor(_settings.trackingSmoothing), BodySmoothSeconds());
             // 脚が隠れていても、両腰が見えていれば向きは取る
             bool both = received && _left != null && _right != null && _left.HipVisible && _right.HipVisible;
             if (both)
@@ -723,7 +739,7 @@ namespace VRCast.Tracking
             return true;
         }
 
-        private void ApplyHipPose()
+        private void ApplyHipPose(BodyTrackingFrame frame)
         {
             if (_hips == null)
             {
@@ -752,6 +768,13 @@ namespace VRCast.Tracking
                 return;
             }
 
+            // 画面端では、カメラを向いていても視線の分だけ横を向いて見える
+            if (frame.HasRoot)
+            {
+                rawYaw = LensCorrection.CorrectYaw(
+                    rawYaw, frame.RootImageX, _settings.trackingLensFov, _settings.BodyMirror);
+            }
+
             if (!_hipCalibrated)
             {
                 _hipNeutralYaw = rawYaw;
@@ -760,8 +783,22 @@ namespace VRCast.Tracking
             }
 
             float strength = Mathf.Clamp01(_settings.trackingHipTilt);
-            _hipYawDegrees = Mathf.DeltaAngle(_hipNeutralYaw, rawYaw) * _hipWeight;
-            _hipRollDegrees = Mathf.DeltaAngle(_hipNeutralRoll, rawRoll) * _hipWeight;
+            float targetYaw = Mathf.DeltaAngle(_hipNeutralYaw, rawYaw) * _hipWeight;
+            float targetRoll = Mathf.DeltaAngle(_hipNeutralRoll, rawRoll) * _hipWeight;
+            float seconds = BodySmoothSeconds();
+            if (seconds <= 0f)
+            {
+                // なしのときは届いた向きへすぐ合わせる
+                _hipYawDegrees = targetYaw;
+                _hipRollDegrees = targetRoll;
+            }
+            else
+            {
+                // 高いほど腰の向きを遅く寄せて揺れを抑える
+                float blend = 1f - Mathf.Exp(-Time.deltaTime / seconds);
+                _hipYawDegrees = Mathf.LerpAngle(_hipYawDegrees, targetYaw, blend);
+                _hipRollDegrees = Mathf.LerpAngle(_hipRollDegrees, targetRoll, blend);
+            }
             Quaternion pose = HipPose.ToRotation(_hipYawDegrees, _hipRollDegrees, _hipPitchDegrees, strength);
             Quaternion root = transform.rotation;
             _hips.rotation = root * pose * Quaternion.Inverse(root) * _hips.rotation;
@@ -785,7 +822,7 @@ namespace VRCast.Tracking
             bool canMove = received && frame.HasRoot
                 && RoomRoot.TryCameraPosition(
                     frame.RootImageX, frame.RootImageY, frame.RootImageWidth, frame.RootWorldWidth,
-                    frame.ImageAspect, out camera);
+                    frame.ImageAspect, _settings.trackingLensFov, out camera);
             if (!canMove)
             {
                 // 受信が止まったら歩き位置を戻す。root が一瞬欠けただけなら直前の位置を残す
@@ -794,6 +831,7 @@ namespace VRCast.Tracking
                 {
                     _walkOffset = Vector3.zero;
                     _hasLastRootCamera = false;
+                    _hasSmoothCamera = false;
                     _rootMissing = false;
                     if (_hipMoved)
                     {
@@ -804,6 +842,9 @@ namespace VRCast.Tracking
 
                 return;
             }
+
+            // 高いほど部屋位置を遅く寄せる。なしのときは届いた位置のまま
+            camera = SmoothCamera(camera);
 
             // 最初に映った場所を開始位置にする（顔の向きのリセットで取り直す）
             if (!_walkCalibrated)
@@ -840,7 +881,7 @@ namespace VRCast.Tracking
             }
 
             avatar = RoomRoot.ClampOffset(avatar, MaxWalkDistance, MinHipY, MaxHipY);
-            float blend = 1f - Mathf.Exp(-Time.deltaTime / WalkSmoothSeconds);
+            float blend = 1f - Mathf.Exp(-Time.deltaTime / WalkSmoothTime());
             Vector3 step = Vector3.Lerp(_walkOffset, avatar, blend) - _walkOffset;
             float maxStep = MaxWalkSpeed * Time.deltaTime;
             if (step.magnitude > maxStep)
@@ -878,7 +919,9 @@ namespace VRCast.Tracking
             }
 
             float target = Mathf.DeltaAngle(_hipNeutralPitch, rawPitch) * Mathf.Max(_hipWeight, 0f);
-            _hipPitchDegrees = Mathf.Lerp(_hipPitchDegrees, target, 1f - Mathf.Exp(-Time.deltaTime / 0.08f));
+            // なしでも前傾は少し寄せる。高いほどさらに遅くする
+            float pitchSeconds = Mathf.Max(0.08f, BodySmoothSeconds());
+            _hipPitchDegrees = Mathf.Lerp(_hipPitchDegrees, target, 1f - Mathf.Exp(-Time.deltaTime / pitchSeconds));
         }
 
         private void ApplySpine(BodyTrackingFrame frame, bool received, bool mirror)
@@ -894,6 +937,13 @@ namespace VRCast.Tracking
             if (!received || !TorsoPose.TryGetAngles(frame, mirror, _settings.TrackingTiltCorrection, out Vector2 shoulder))
             {
                 return;
+            }
+
+            // 上半身も、画面端でカメラを向いた分の横向きを打ち消す
+            if (frame.HasRoot)
+            {
+                shoulder.x = LensCorrection.CorrectYaw(
+                    shoulder.x, frame.RootImageX, _settings.trackingLensFov, mirror);
             }
 
             Quaternion delta;
@@ -919,10 +969,70 @@ namespace VRCast.Tracking
                 delta = TorsoPose.ToRotation(relative);
             }
 
+            delta = SmoothSpine(delta);
             ApplySpineShare(_spine, delta, 0, count);
             ApplySpineShare(_chest, delta, _spine != null ? 1 : 0, count);
             int upperIndex = (_spine != null ? 1 : 0) + (_chest != null ? 1 : 0);
             ApplySpineShare(_upperChest, delta, upperIndex, count);
+        }
+
+        private float BodySmoothSeconds()
+        {
+            // なしは 0。高いほど表示が遅れてよいので、寄せる秒数を大きくする
+            switch (_settings.trackingFullBodySmoothing)
+            {
+                case FullBodySmoothing.Low:
+                    return 0.12f;
+                case FullBodySmoothing.Medium:
+                    return 0.22f;
+                case FullBodySmoothing.High:
+                    return 0.38f;
+                case FullBodySmoothing.Highest:
+                    return 0.60f;
+                default:
+                    return 0f;
+            }
+        }
+
+        private float WalkSmoothTime()
+        {
+            // なしのときはこれまでの移動の寄せ方を残す
+            float seconds = BodySmoothSeconds();
+            return seconds > 0f ? Mathf.Max(WalkSmoothSeconds, seconds) : WalkSmoothSeconds;
+        }
+
+        private Vector3 SmoothCamera(Vector3 camera)
+        {
+            float seconds = BodySmoothSeconds();
+            if (seconds <= 0f || !_hasSmoothCamera)
+            {
+                // なし、または取り直し直後は届いた位置から始める
+                _smoothCamera = camera;
+                _hasSmoothCamera = true;
+                return camera;
+            }
+
+            // 高いほど部屋位置を遅く追う
+            float blend = 1f - Mathf.Exp(-Time.deltaTime / seconds);
+            _smoothCamera = Vector3.Lerp(_smoothCamera, camera, blend);
+            return _smoothCamera;
+        }
+
+        private Quaternion SmoothSpine(Quaternion delta)
+        {
+            float seconds = BodySmoothSeconds();
+            if (seconds <= 0f || !_spineSmoothTaken)
+            {
+                // なし、または最初の向きはそのまま使う
+                _spineSmooth = delta;
+                _spineSmoothTaken = true;
+                return delta;
+            }
+
+            // 高いほど上半身の向きを遅く寄せる
+            float blend = 1f - Mathf.Exp(-Time.deltaTime / seconds);
+            _spineSmooth = Quaternion.Slerp(_spineSmooth, delta, blend);
+            return _spineSmooth;
         }
 
         private void UpdateGait(Vector3 previousWalk)

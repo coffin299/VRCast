@@ -72,6 +72,9 @@ namespace VRCast.Core
         // VMC プロトコルの受信ポートの既定値
         public const int DefaultVmcPort = 39540;
 
+        // VRChat の OSC 受信ポートの既定値
+        public const int DefaultVrchatOscPort = 9000;
+
         // iFacialMocap のポート（アプリ側で固定。送信開始の合図の宛先と、受信の待ち受けの両方に使う）
         public const int IFacialMocapPort = 49983;
 
@@ -421,6 +424,21 @@ namespace VRCast.Core
 
         // 全身トラッキング(ベータ)の腰移動の強さ（0〜1。既定 0.7）
         public float trackingHipMove = 0.7f;
+
+        // 全身トラッキング(ベータ)の動きのなめらかさ（既定はなし。高いほど揺れを抑えて遅れる）
+        public FullBodySmoothing trackingFullBodySmoothing = FullBodySmoothing.None;
+
+        // 全身トラッキング(ベータ)のカメラ画角（度。0 で広角補正なし。既定 90）
+        public float trackingLensFov = 90f;
+
+        // 全身トラッキング(ベータ)の姿勢を VRChat へ OSC で送る（既定 OFF。ON のあいだは骨格だけ表示）
+        public bool trackingVrchatOsc;
+
+        // VRChat の OSC 送信先（同じ PC なら 127.0.0.1）
+        public string trackingVrchatOscAddress = "127.0.0.1";
+
+        // VRChat の OSC 受信ポート（既定 9000）
+        public int trackingVrchatOscPort = DefaultVrchatOscPort;
 
         // 全身トラッキング(ベータ)の新設定を一度だけ既定へそろえた印（古い設定ファイルには無いので 0）
         public int trackingFullBodyBetaVersion;
@@ -1409,6 +1427,25 @@ namespace VRCast.Core
 
             trackingHipTilt = Mathf.Clamp01(trackingHipTilt);
             trackingHipMove = Mathf.Clamp01(trackingHipMove);
+
+            // 未知の全身スムージングはなしへ
+            if (!Enum.IsDefined(typeof(FullBodySmoothing), trackingFullBodySmoothing))
+            {
+                trackingFullBodySmoothing = FullBodySmoothing.None;
+            }
+
+            // 画角は 0（補正なし）から 120 度までに収める
+            trackingLensFov = Mathf.Clamp(trackingLensFov, 0f, 120f);
+
+            // VRChat の OSC 送信先。空や不正なアドレスは同じ PC へ戻す
+            trackingVrchatOscAddress = (trackingVrchatOscAddress ?? string.Empty).Trim();
+            if (trackingVrchatOscAddress.Length == 0
+                || !System.Net.IPAddress.TryParse(trackingVrchatOscAddress, out _))
+            {
+                trackingVrchatOscAddress = "127.0.0.1";
+            }
+
+            trackingVrchatOscPort = Mathf.Clamp(trackingVrchatOscPort, MinTrackingPort, MaxTrackingPort);
 
             if (!Enum.IsDefined(typeof(MotionSmoothing), trackingSmoothing))
             {

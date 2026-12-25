@@ -577,6 +577,8 @@ namespace VRCast.UI
             };
             SetStates(Tab, null, Rounded(ControlHover, ControlRadius), Rounded(ControlActive, ControlRadius), TextDim);
             Tab.hover.textColor = TextColor;
+            // 全身トラッキング(ベータ)の「(ベータ)」だけ色を変えるため
+            Tab.richText = true;
 
             // はじめに・クイック設定（太字・セージ緑。押している間は少し暗く）
             HomeTab = new GUIStyle(Tab) { fontStyle = FontStyle.Bold };

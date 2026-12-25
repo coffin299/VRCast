@@ -56,6 +56,104 @@ namespace VRCast.Tests
         }
 
         [Test]
+        public void LensCorrection_EdgeFacingCamera_RemovesViewYaw()
+        {
+            // 画面右端でカメラを向いた分を引き、中央では変えない
+            Assert.That(LensCorrection.ViewYawDegrees(0.5f, 90f), Is.EqualTo(0f).Within(0.01f));
+            float edge = LensCorrection.ViewYawDegrees(1f, 90f);
+            Assert.That(edge, Is.EqualTo(45f).Within(0.01f));
+            Assert.That(LensCorrection.CorrectYaw(edge, 1f, 90f, false), Is.EqualTo(0f).Within(0.01f));
+            Assert.That(LensCorrection.CorrectYaw(-edge, 1f, 90f, true), Is.EqualTo(0f).Within(0.01f));
+            Assert.That(LensCorrection.CorrectYaw(12f, 0.8f, 0f, false), Is.EqualTo(12f).Within(0.01f));
+        }
+
+        [Test]
+        public void VrchatOscPose_CameraRightBecomesVrchatLeft()
+        {
+            // カメラの右（映像の右）は、カメラを向いた人の左なので VRChat では -X
+            Vector3 converted = VrchatOscPose.ToVrchat(new Vector3(0.2f, 1.1f, 0.4f), Quaternion.identity);
+            Assert.That(converted.x, Is.EqualTo(-0.2f).Within(1e-4f));
+            Assert.That(converted.y, Is.EqualTo(1.1f).Within(1e-4f));
+            Assert.That(converted.z, Is.EqualTo(-0.4f).Within(1e-4f));
+        }
+
+        [Test]
+        public void VrchatOscPose_BuildsHipAndFeetFromBody()
+        {
+            // 腰と両足が見えるフレームから、腰と足のトラッカーを作る
+            var body = new BodyTrackingFrame
+            {
+                HasPose = true,
+                RootFromHips = true,
+                Left = new ArmTrackingData
+                {
+                    HasShoulder = true,
+                    HasElbow = true,
+                    Shoulder = new Vector3(0.15f, 0.45f, 0f),
+                    Elbow = new Vector3(0.28f, 0.2f, 0f),
+                },
+                Right = new ArmTrackingData
+                {
+                    HasShoulder = true,
+                    HasElbow = true,
+                    Shoulder = new Vector3(-0.15f, 0.45f, 0f),
+                    Elbow = new Vector3(-0.28f, 0.2f, 0f),
+                },
+                LeftLeg = new LegTrackingData
+                {
+                    HasLeg = true,
+                    HasFoot = true,
+                    Hip = new Vector3(0.1f, 0f, 0f),
+                    Knee = new Vector3(0.1f, -0.4f, 0f),
+                    Ankle = new Vector3(0.1f, -0.8f, 0f),
+                    Foot = new Vector3(0.1f, -0.82f, -0.08f),
+                    Heel = new Vector3(0.1f, -0.84f, 0.02f),
+                    HipVisibility = 1f,
+                    KneeVisibility = 1f,
+                    AnkleVisibility = 1f,
+                    FootVisibility = 1f,
+                    HeelVisibility = 1f,
+                },
+                RightLeg = new LegTrackingData
+                {
+                    HasLeg = true,
+                    HasFoot = true,
+                    Hip = new Vector3(-0.1f, 0f, 0f),
+                    Knee = new Vector3(-0.1f, -0.4f, 0f),
+                    Ankle = new Vector3(-0.1f, -0.8f, 0f),
+                    Foot = new Vector3(-0.1f, -0.82f, -0.08f),
+                    Heel = new Vector3(-0.1f, -0.84f, 0.02f),
+                    HipVisibility = 1f,
+                    KneeVisibility = 1f,
+                    AnkleVisibility = 1f,
+                    FootVisibility = 1f,
+                    HeelVisibility = 1f,
+                },
+            };
+            var trackers = new VrchatOscTracker[VrchatOscPose.Count];
+            Assert.That(VrchatOscPose.TryBuild(
+                body, false, Quaternion.identity, Quaternion.identity, Quaternion.identity, 0f, trackers), Is.True);
+            Assert.That(trackers[VrchatOscPose.Hip].Valid, Is.True);
+            Assert.That(trackers[VrchatOscPose.LeftFoot].Valid, Is.True);
+            Assert.That(trackers[VrchatOscPose.RightFoot].Valid, Is.True);
+            // 部屋位置が無いときは腰の中点が原点。左足はカメラ右なので VRChat では左（-X）
+            Assert.That(trackers[VrchatOscPose.Hip].Position.y, Is.EqualTo(0f).Within(1e-4f));
+            Assert.That(trackers[VrchatOscPose.LeftFoot].Position.x, Is.LessThan(0f));
+            Assert.That(trackers[VrchatOscPose.RightFoot].Position.x, Is.GreaterThan(0f));
+        }
+
+        [Test]
+        public void RoomRoot_WideFov_KeepsCenterAndCurvesLessThanLinear()
+        {
+            // 画角ありでも中央は原点付近。端へ寄ったときの横位置は、直線近似より視線角に沿う
+            Assert.That(RoomRoot.TryCameraPosition(0.5f, 0.5f, 0.2f, 0.35f, 16f / 9f, 90f, out Vector3 center), Is.True);
+            Assert.That(center.x, Is.EqualTo(0f).Within(1e-3f));
+            Assert.That(RoomRoot.TryCameraPosition(0.8f, 0.5f, 0.2f, 0.35f, 16f / 9f, 90f, out Vector3 wide), Is.True);
+            Assert.That(wide.x, Is.GreaterThan(0.1f));
+            Assert.That(wide.z, Is.GreaterThan(0.2f));
+        }
+
+        [Test]
         public void RoomRoot_ClampOffset_StopsBelowFloor()
         {
             Vector3 clamped = RoomRoot.ClampOffset(new Vector3(10f, -2f, 0f), 8f, -0.55f, 0.55f);

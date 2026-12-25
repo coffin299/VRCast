@@ -1549,11 +1549,19 @@ namespace VRCast.UI
             GuiControls.BeginCard(Loc.T("Debug", "確認", "확인", "调试", "偵錯"));
 
             // アバターの代わりに受信値をそのまま線で表示（保存しない、起動時は常にアバター）
-            _skeleton.Visible = GUILayout.Toggle(
-                _skeleton.Visible, Loc.T("Raw view (skeleton instead of avatar)", "生データ表示（アバターの代わりに骨格）",
+            // VRChat へ OSC を送っているあいだは骨格だけなので、切り替えられない
+            bool oscSkeleton = VrchatOscSender.SkeletonOnly(_settings);
+            GUI.enabled = !oscSkeleton;
+            bool rawVisible = GUILayout.Toggle(
+                _skeleton.Visible || oscSkeleton, Loc.T("Raw view (skeleton instead of avatar)", "生データ表示（アバターの代わりに骨格）",
                     "원시 데이터 표시 (아바타 대신 골격)", "原始数据显示（以骨架代替虚拟形象）",
                     "原始資料顯示（以骨架代替虛擬形象）"));
-            if (_skeleton.Visible)
+            GUI.enabled = true;
+            if (!oscSkeleton)
+            {
+                _skeleton.Visible = rawVisible;
+            }
+            if (_skeleton.Visible || oscSkeleton)
             {
                 GuiControls.Hint(Loc.T(
                     "Drawn at the avatar's size. The green box is the upper body direction from your shoulders (gray when not used for the avatar).",

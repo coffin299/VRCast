@@ -18,7 +18,11 @@ namespace VRCast.UI
         private readonly IBodyTrackingProvider _body;
         private readonly TrackingSkeletonView _skeleton;
         private readonly TiltCalibrationRecorder _tiltCalibration;
+        private readonly VrchatOscSender _vrchatOsc;
         private readonly AppSettings _settings;
+
+        // 入力途中の VRChat OSC ポート
+        private string _vrchatPortInput;
 
         // 直立キャリブの残り秒数（止まっているときは負）
         private float _uprightRemaining = -1f;
@@ -40,7 +44,7 @@ namespace VRCast.UI
 
         public FullBodyBetaSection(
             AvatarSession session, IFaceTrackingProvider tracker, TrackingSkeletonView skeleton,
-            TiltCalibrationRecorder tiltCalibration, AppSettings settings)
+            TiltCalibrationRecorder tiltCalibration, VrchatOscSender vrchatOsc, AppSettings settings)
         {
             _session = session;
             _avatar = new AvatarComponentCache(session);
@@ -48,7 +52,17 @@ namespace VRCast.UI
             _body = tracker as IBodyTrackingProvider;
             _skeleton = skeleton;
             _tiltCalibration = tiltCalibration;
+            _vrchatOsc = vrchatOsc;
             _settings = settings;
+            _vrchatPortInput = settings.trackingVrchatOscPort.ToString();
+        }
+
+        /// <summary>
+        /// 設定値を直接書き換えた後（全設定のリセット等）に、入力途中のポートを設定に合わせ直す。
+        /// </summary>
+        public void SyncFromSettings()
+        {
+            _vrchatPortInput = _settings.trackingVrchatOscPort.ToString();
         }
 
         /// <summary>
@@ -107,6 +121,7 @@ namespace VRCast.UI
                     "MediaPipe 입력(아이폰 얼굴 + 웹캠 팔 병용 포함)에서 사용할 수 있습니다. VMC 전신은 트래킹 탭 그대로입니다.",
                     "需要 MediaPipe 输入源（包括 iPhone 面部 + 摄像头手臂）。VMC 全身仍在追踪标签页。",
                     "需要 MediaPipe 輸入來源（包括 iPhone 臉部 + 攝影機手臂）。VMC 全身仍在追蹤分頁。"));
+                DrawVrchatOsc();
                 GuiControls.EndCard();
                 return;
             }
@@ -117,12 +132,15 @@ namespace VRCast.UI
                     "전신 트래킹 (베타) 사용", "启用全身追踪（测试版）", "啟用全身追蹤（測試版）"));
 
             DrawPoseModel();
+            DrawSmoothing();
+            DrawLens();
             DrawCalibration();
             DrawRawView();
             DrawVisibility();
 
             if (!_settings.trackingLegs)
             {
+                DrawVrchatOsc();
                 GuiControls.EndCard();
                 return;
             }
@@ -149,6 +167,7 @@ namespace VRCast.UI
             var driver = _avatar.Get<LegTrackingDriver>();
             if (driver == null)
             {
+                DrawVrchatOsc();
                 GuiControls.EndCard();
                 return;
             }
@@ -180,7 +199,78 @@ namespace VRCast.UI
                 "켜져 있는 동안에는 \"얼굴을 찾지 못하면 트래킹하지 않기\", 대기 모션, 몸 움직임, 발 고정, 어깨 비틀기·기울기를 사용할 수 없습니다. 얼굴·팔·손은 그대로 움직입니다. 끄면 이전 설정으로 돌아갑니다.",
                 "开启期间无法使用“找不到脸时不进行追踪”、待机动作、身体动作、固定脚部和肩部扭转/倾斜。面部、手臂和手仍会移动。关闭后会恢复原来的设置。",
                 "開啟期間無法使用「找不到臉時不進行追蹤」、待機動作、身體動作、固定腳部和肩部扭轉／傾斜。臉部、手臂和手仍會移動。關閉後會恢復原來的設定。"));
+            DrawVrchatOsc();
             GuiControls.EndCard();
+        }
+
+        private void DrawVrchatOsc()
+        {
+            // VRChat の OSC トラッカーへ、全身の位置と向きを送る
+            GuiControls.Hint(Loc.T(
+                "Send full body tracking to VRChat",
+                "VRChat へ全身トラッキングを送る",
+                "VRChat으로 전신 트래킹 보내기",
+                "将全身追踪发送到 VRChat",
+                "將全身追蹤傳送到 VRChat"));
+            _settings.trackingVrchatOsc = GUILayout.Toggle(
+                _settings.trackingVrchatOsc,
+                Loc.T("Send OSC to VRChat", "VRChat に OSC を送る", "VRChat에 OSC 보내기",
+                    "向 VRChat 发送 OSC", "向 VRChat 傳送 OSC"));
+            GuiControls.Hint(Loc.T(
+                "Sends head, hips, chest, feet, knees and elbows as VRChat OSC trackers. In VRChat, turn OSC on and calibrate the trackers. The default port is 9000.",
+                "頭・腰・胸・足・膝・肘を VRChat の OSC トラッカーとして送ります。VRChat 側で OSC を ON にし、トラッカーをキャリブレーションしてください。ポートの既定は 9000 です。",
+                "머리·허리·가슴·발·무릎·팔꿈치를 VRChat OSC 트래커로 보냅니다. VRChat에서 OSC를 켜고 트래커를 보정하세요. 기본 포트는 9000입니다.",
+                "将头、腰、胸、脚、膝和肘作为 VRChat OSC 追踪器发送。请在 VRChat 中打开 OSC 并校准追踪器。默认端口为 9000。",
+                "將頭、腰、胸、腳、膝和肘作為 VRChat OSC 追蹤器傳送。請在 VRChat 中開啟 OSC 並校正追蹤器。預設連接埠為 9000。"));
+
+            if (!_settings.trackingVrchatOsc)
+            {
+                return;
+            }
+
+            _settings.trackingVrchatOscAddress = GuiControls.TextField(
+                Loc.T("VRChat IP address", "VRChat の IP アドレス", "VRChat IP 주소", "VRChat 的 IP 地址", "VRChat 的 IP 位址"),
+                _settings.trackingVrchatOscAddress, 45).Trim();
+            _settings.trackingVrchatOscPort = GuiControls.PortField(
+                Loc.T("VRChat OSC port", "VRChat の OSC ポート", "VRChat OSC 포트", "VRChat OSC 端口", "VRChat OSC 連接埠"),
+                ref _vrchatPortInput, _settings.trackingVrchatOscPort,
+                AppSettings.MinTrackingPort, AppSettings.MaxTrackingPort);
+            GuiControls.Hint(Loc.T(
+                "While sending, the avatar is hidden and only the skeleton is shown to reduce load.",
+                "送信中は負荷を下げるため、アバターを出さず骨格だけを表示します。",
+                "보내는 동안에는 부하를 줄이기 위해 아바타 대신 골격만 표시합니다.",
+                "发送期间为降低负载，不显示虚拟形象，只显示骨架。",
+                "傳送期間為降低負載，不顯示虛擬形象，只顯示骨架。"));
+
+            if (!_settings.trackingLegs || !_settings.trackingEnabled)
+            {
+                GuiControls.Hint(Loc.T(
+                    "Turn on tracking and full body tracking (beta) to send.",
+                    "送るにはトラッキングと全身トラッキング(ベータ)を ON にしてください。",
+                    "보내려면 트래킹과 전신 트래킹 (베타)를 켜세요.",
+                    "要发送，请打开追踪和全身追踪（测试版）。",
+                    "要傳送，請開啟追蹤和全身追蹤（測試版）。"));
+                return;
+            }
+
+            string status = _vrchatOsc != null ? _vrchatOsc.Status : string.Empty;
+            if (status == "sending")
+            {
+                GuiControls.Hint(Loc.T("OSC: sending", "OSC: 送信中", "OSC: 보내는 중", "OSC：发送中", "OSC：傳送中"));
+            }
+            else if (status == "no-body")
+            {
+                GuiControls.Hint(Loc.T("OSC: waiting for the body", "OSC: 体が映るのを待っています",
+                    "OSC: 몸이 보이기를 기다리는 중", "OSC：正在等待身体出现", "OSC：正在等待身體出現"));
+            }
+            else if (status == "bad-address" || status == "send-failed")
+            {
+                GuiControls.Hint(Loc.T("OSC: could not send. Check the IP address and port.",
+                    "OSC: 送れません。IP アドレスとポートを確認してください。",
+                    "OSC: 보낼 수 없습니다. IP 주소와 포트를 확인하세요.",
+                    "OSC：无法发送。请检查 IP 地址和端口。",
+                    "OSC：無法傳送。請檢查 IP 位址和連接埠。"));
+            }
         }
 
         private void DrawContributorCall()
@@ -213,6 +303,50 @@ namespace VRCast.UI
 
             // 募集文とボタンをひとまとまりにし、線はボタンの下へ移す
             GuiControls.EndHintGroup();
+        }
+
+        private void DrawSmoothing()
+        {
+            // なし / 低 / 中 / 高 / 最高。高いほど遅れても揺れを抑える
+            string[] labels =
+            {
+                Loc.T("None", "なし", "없음", "无", "無"),
+                Loc.T("Low", "低", "낮음", "低", "低"),
+                Loc.T("Medium", "中", "보통", "中", "中"),
+                Loc.T("High", "高", "높음", "高", "高"),
+                Loc.T("Highest", "最高", "최고", "最高", "最高"),
+            };
+            int selected = GuiControls.EnumSelector(
+                Loc.T("Smoothing", "スムージング", "부드러움", "平滑", "平滑"),
+                labels, (int)_settings.trackingFullBodySmoothing);
+            _settings.trackingFullBodySmoothing = (FullBodySmoothing)Mathf.Clamp(selected, 0, labels.Length - 1);
+            GuiControls.Hint(_settings.trackingFullBodySmoothing == FullBodySmoothing.None
+                ? Loc.T(
+                    "None: the avatar follows the camera with the least delay. Raise this if the body looks shaky.",
+                    "なし: カメラに一番遅れずに追従します。体が震えて見えるときは上げてください。",
+                    "없음: 카메라를 가장 늦지 않게 따라갑니다. 몸이 떨려 보이면 올리세요.",
+                    "无：以最小的延迟跟随摄像头。身体看起来抖动时请调高。",
+                    "無：以最小的延遲跟隨攝影機。身體看起來抖動時請調高。")
+                : Loc.T(
+                    "Higher settings smooth shaking of the hips, legs, walking and upper body, but the avatar lags further behind the camera.",
+                    "高いほど腰・脚・移動・上半身の揺れを抑えますが、そのぶん動きがカメラより遅れます。",
+                    "높을수록 허리·다리·이동·상체의 흔들림을 억제하지만, 그만큼 카메라보다 늦어집니다.",
+                    "越高越能抑制腰、腿、移动和上半身的抖动，但动作会比摄像头延迟更多。",
+                    "越高越能抑制腰、腿、移動和上半身的抖動，但動作會比攝影機延遲更多。"));
+        }
+
+        private void DrawLens()
+        {
+            // 0 で補正なし。端で横向きになるときは画角を合わせる
+            _settings.trackingLensFov = GuiControls.Slider(
+                Loc.T("Camera FOV", "カメラの画角", "카메라 화각", "摄像头视野", "攝影機視野"),
+                _settings.trackingLensFov, 0f, 120f, "F0");
+            GuiControls.Hint(Loc.T(
+                "0 turns the correction off. Raise this if standing at the edge of a wide camera makes the avatar turn sideways or drift in a curve.",
+                "0 で補正しません。広角カメラの端で横向きになったり、円くずれるときは、カメラを向いたまま画角を合わせてください。",
+                "0이면 보정하지 않습니다. 광각 카메라 가장자리에서 옆을 보거나 원처럼 어긋나면, 카메라를 본 채로 화각을 맞추세요.",
+                "0 表示不校正。广角摄像头边缘导致侧身或沿弧线偏移时，请面向摄像头调整视野。",
+                "0 表示不校正。廣角攝影機邊緣導致側身或沿弧線偏移時，請面向攝影機調整視野。"));
         }
 
         private void DrawPoseModel()
@@ -396,11 +530,20 @@ namespace VRCast.UI
                 return;
             }
 
-            _skeleton.Visible = GUILayout.Toggle(
-                _skeleton.Visible, Loc.T("Raw view (skeleton instead of avatar)", "生データ(骨格表示)",
+            // OSC 送信中は骨格だけなので、生データの切り替えは固定する
+            bool oscSkeleton = VrchatOscSender.SkeletonOnly(_settings);
+            GUI.enabled = !oscSkeleton;
+            bool rawVisible = GUILayout.Toggle(
+                _skeleton.Visible || oscSkeleton, Loc.T("Raw view (skeleton instead of avatar)", "生データ(骨格表示)",
                     "원시 데이터 표시 (아바타 대신 골격)", "原始数据显示（以骨架代替虚拟形象）",
                     "原始資料顯示（以骨架代替虛擬形象）"));
-            if (_skeleton.Visible)
+            GUI.enabled = true;
+            if (!oscSkeleton)
+            {
+                _skeleton.Visible = rawVisible;
+            }
+
+            if (_skeleton.Visible || oscSkeleton)
             {
                 GuiControls.Hint(Loc.T(
                     "Shows the received skeleton instead of the avatar. Turn tracking on to see it.",

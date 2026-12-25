@@ -11,6 +11,16 @@ namespace VRCast.Tests
     public class OscPacketTests
     {
         [Test]
+        public void WriteFloat3_RoundTripsThroughParse()
+        {
+            // 送信用に書いた 3 float を、受信側の解析で同じ値に戻す
+            byte[] packet = OscPacket.WriteFloat3("/tracking/trackers/1/position", 0.25f, 1.5f, -0.75f);
+            OscMessage message = ParseSingle(packet);
+            Assert.That(message.Address, Is.EqualTo("/tracking/trackers/1/position"));
+            Assert.That(message.Floats, Is.EqualTo(new[] { 0.25f, 1.5f, -0.75f }));
+        }
+
+        [Test]
         public void Parse_NameThenFloats_ReadsAllFloats()
         {
             // 文字列の後に float が 7 つ続くメッセージ（VMC の Bone/Pos と同じ形）

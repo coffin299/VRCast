@@ -6,6 +6,7 @@ using VRCast.Audio;
 using VRCast.Avatars;
 using VRCast.Cameras;
 using VRCast.Core;
+using VRCast.Dynamics;
 using VRCast.Mascot;
 using VRCast.Output;
 using VRCast.Platform;
@@ -128,6 +129,9 @@ namespace VRCast.UI
         private bool _suspendHeld;
         private bool _holdInputHeld;
 
+        // OSC 送信中に待機モーション・揺れものを止めた印（解除のフレームだけ戻す）
+        private bool _oscLoadHeld;
+
         // モードを選ぶまではメイン画面にアバターを出さない
         private int _mainMask;
         private bool _mainMaskHidden;
@@ -149,7 +153,8 @@ namespace VRCast.UI
             AvatarSession session, OrbitCameraController orbit, RenderingController rendering,
             MicrophoneInput microphone, IFaceTrackingProvider tracker, TrackerProcess trackerProcess,
             TrackingSkeletonView skeleton, VirtualCameraOutput virtualCamera, SpoutOutput spout,
-            FileDropReceiver fileDrop, UpdateChecker updates, RemoteControl remote, AppSettings settings, string initialPath)
+            FileDropReceiver fileDrop, UpdateChecker updates, RemoteControl remote, VrchatOscSender vrchatOsc,
+            AppSettings settings, string initialPath)
         {
             // 依存の受け取りと各タブの作成
             _session = session;
@@ -173,7 +178,7 @@ namespace VRCast.UI
             _perfectSyncSection = new PerfectSyncSection(session, _perfectSyncEditor);
             _trackingSection = new TrackingSection(session, tracker, trackerProcess, skeleton, settings);
             _fullBodyBetaSection = new FullBodyBetaSection(
-                session, tracker, skeleton, _trackingSection.TiltCalibration, settings);
+                session, tracker, skeleton, _trackingSection.TiltCalibration, vrchatOsc, settings);
             _quickSettingsSection = new QuickSettingsSection(
                 session, _avatarSection, _faceSection, _trackingSection, trackerProcess, rendering, virtualCamera,
                 spout, settings, OpenLink);
@@ -312,6 +317,7 @@ namespace VRCast.UI
             _virtualCamera.Enabled = _settings.virtualCameraEnabled;
             _spout.Enabled = _settings.spoutEnabled;
             _trackingSection.SyncFromSettings();
+            _fullBodyBetaSection.SyncFromSettings();
             _remoteSection.SyncFromSettings();
 
             // GPU の優先設定は Windows 側にも書く（反映は次回起動から）
@@ -394,13 +400,15 @@ namespace VRCast.UI
                 _trackerProcess.Paused = !broadcasting;
             }
 
-            bool suspend = !broadcasting || _settings.trackingAway;
+            bool suspend = !broadcasting || _settings.trackingAway || VrchatOscSender.SkeletonOnly(_settings);
             // 全身トラッキング中は顔が無くても止めない（離席と配信外の停止はそのまま）
             bool hold = _settings.ShouldSuspendTracking(broadcasting, HasFreshFace()) && !suspend
                 && !LegTrackingDriver.BlocksOtherMotion(_settings);
+            bool oscLoad = VrchatOscSender.SkeletonOnly(_settings);
             bool writeSuspend = suspend || _suspendHeld;
             bool writeHold = hold || _holdInputHeld;
-            if (!writeSuspend && !writeHold)
+            bool writeOsc = oscLoad || _oscLoadHeld;
+            if (!writeSuspend && !writeHold && !writeOsc)
             {
                 return;
             }
@@ -428,6 +436,21 @@ namespace VRCast.UI
                 {
                     SetHoldInput(face, hands, legs, body, hold);
                 }
+
+                // 骨格だけにするあいだは、待機モーション・揺れもの・まばたき・口も止める
+                if (writeOsc)
+                {
+                    bool editorOpen = _perfectSyncEditor != null && _perfectSyncEditor.IsOpen;
+                    if (oscLoad || !editorOpen)
+                    {
+                        SetOscLoad(instance, oscLoad);
+                    }
+                }
+            }
+
+            if (writeOsc)
+            {
+                _oscLoadHeld = oscLoad;
             }
 
             if (writeSuspend)
@@ -463,6 +486,34 @@ namespace VRCast.UI
             if (body != null)
             {
                 body.Suspended = suspend;
+            }
+        }
+
+        private static void SetOscLoad(GameObject instance, bool idle)
+        {
+            // 骨格表示中はアバター側の更新を止めて負荷を下げる
+            IdleMotionController idleMotion = instance.GetComponent<IdleMotionController>();
+            PhysBoneSimulator physics = instance.GetComponent<PhysBoneSimulator>();
+            BlinkController blink = instance.GetComponent<BlinkController>();
+            LipSyncController lipSync = instance.GetComponent<LipSyncController>();
+            if (idleMotion != null)
+            {
+                idleMotion.Suspended = idle;
+            }
+
+            if (physics != null)
+            {
+                physics.Suspended = idle;
+            }
+
+            if (blink != null)
+            {
+                blink.Suspended = idle;
+            }
+
+            if (lipSync != null)
+            {
+                lipSync.Suspended = idle;
             }
         }
 
@@ -941,7 +992,7 @@ namespace VRCast.UI
             }
         }
 
-        private static string TabLabel(Tab tab)
+        private string TabLabel(Tab tab)
         {
             // タブ名（表示言語に合わせる）
             switch (tab)
@@ -965,7 +1016,7 @@ namespace VRCast.UI
                 case Tab.Tracking:
                     return Loc.T("Tracking", "トラッキング", "트래킹", "追踪", "追蹤");
                 case Tab.FullBodyBeta:
-                    return Loc.T("Full body (beta)", "全身トラッキング(ベータ)", "전신 (베타)", "全身（测试）", "全身（測試）");
+                    return FullBodyBetaTabLabel();
                 case Tab.Display:
                     return Loc.T("Display", "表示", "표시", "显示", "顯示");
                 case Tab.Graphics:
@@ -983,6 +1034,15 @@ namespace VRCast.UI
                 default:
                     return Loc.T("Settings", "設定", "설정", "设置", "設定");
             }
+        }
+
+        private string FullBodyBetaTabLabel()
+        {
+            // 左タブでは「(ベータ)」だけ赤くして、試験中だと分かるようにする
+            string name = Loc.T("Full body ", "全身トラッキング", "전신 ", "全身", "全身");
+            string beta = Loc.T("(beta)", "(ベータ)", "(베타)", "（测试）", "（測試）");
+            Color red = _theme != null ? _theme.ErrorText.normal.textColor : new Color(0.75f, 0.22f, 0.2f, 1f);
+            return name + "<color=#" + ColorUtility.ToHtmlStringRGB(red) + ">" + beta + "</color>";
         }
     }
 }

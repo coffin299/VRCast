@@ -154,7 +154,8 @@ namespace VRCast.Tracking
             }
 
             // 表示の切り替わり時だけカメラの描画対象を差し替える（表示中は何も映さず線だけ描く）
-            bool show = Visible && _settings.trackingEnabled;
+            // VRChat へ OSC を送っているあいだは、負荷を下げるため骨格だけにする
+            bool show = (Visible || VrchatOscSender.SkeletonOnly(_settings)) && _settings.trackingEnabled;
             if (show == _showing)
             {
                 return;
