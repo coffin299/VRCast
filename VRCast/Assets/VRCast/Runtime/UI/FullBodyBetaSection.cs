@@ -229,7 +229,8 @@ namespace VRCast.UI
                 "请露出双肩并站直后再按按钮。5 秒后记录。对齐摄像头倾斜为可选，并与追踪标签页共用。直立校准会把当前姿势设为正面。",
                 "請露出雙肩並站直後再按按鈕。5 秒後記錄。對齊攝影機傾斜為可選，並與追蹤分頁共用。直立校準會把目前姿勢設為正面。"));
 
-            bool canTilt = (_body != null && _body.TryGetBody(out BodyTrackingFrame bodyFrame)
+            BodyTrackingFrame bodyFrame = default;
+            bool canTilt = (_body != null && _body.TryGetBody(out bodyFrame)
                     && bodyFrame.Left.HasShoulder && bodyFrame.Right.HasShoulder)
                 || (_face != null && _face.TryGetFrame(out _));
             GUILayout.BeginHorizontal();
@@ -270,8 +271,9 @@ namespace VRCast.UI
                     $"請站直。{tiltSeconds} 秒後記錄…"));
             }
 
+            BodyTrackingFrame uprightFrame = default;
             bool canUpright = _settings.trackingEnabled
-                && ((_body != null && _body.TryGetBody(out BodyTrackingFrame uprightFrame)
+                && ((_body != null && _body.TryGetBody(out uprightFrame)
                         && (uprightFrame.Left.HasShoulder || uprightFrame.Right.HasShoulder
                             || uprightFrame.LeftLeg.HipVisibility >= 0.5f || uprightFrame.RightLeg.HipVisibility >= 0.5f))
                     || (_face != null && _face.TryGetFrame(out _)));
@@ -400,11 +402,9 @@ namespace VRCast.UI
                 "몸 부위 (인식 / 없음)", "身体部位（识别 / 无）", "身體部位（辨識 / 無）"));
 
             bool face = _face != null && _face.TryGetFrame(out _);
-            bool hasBody = _body != null && _body.TryGetBody(out BodyTrackingFrame frame) && frame.HasPose;
-            if (!hasBody)
-            {
-                frame = default;
-            }
+            // out の途中打ち切りでも、後で部位を読むので先に空フレームを置く
+            BodyTrackingFrame frame = default;
+            bool hasBody = _body != null && _body.TryGetBody(out frame) && frame.HasPose;
 
             GuiControls.Hint(Part(Loc.T("Face", "顔", "얼굴", "脸", "臉"), face)
                 + "    " + Part(Loc.T("Body", "体", "몸", "身体", "身體"), hasBody));

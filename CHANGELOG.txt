@@ -18,6 +18,7 @@ Newest first. Each version is written in Japanese, then English.
 - 腰が見えているときは腰を原点にし、腰が無いときは肩と胸を原点にして上半身と移動を続けるようにした
 - 全身トラッキング(ベータ)タブに「カメラの傾きを合わせる」と、5 秒後に今の直立を正面にするキャリブレーションを追加
 - 全身トラッキング(ベータ)タブにコントリビューター募集の案内を追加
+- 全身トラッキング(ベータ)タブで、部位の認識表示が原因でビルドできない問題を修正
 
 [English]
 - Moved MediaPipe full-body tracking from the Tracking tab to the Full body (beta) tab
@@ -31,6 +32,7 @@ Newest first. Each version is written in Japanese, then English.
 - Uses the hips as the origin when they are visible, and the shoulders and chest when the hips are not, so the upper body and movement continue
 - Added Align camera tilt and an upright calibration that records 5 seconds after you press, on the Full body tracking (beta) tab
 - Added a contributor call on the Full body tracking (beta) tab
+- Fixed the Full body tracking (beta) tab failing to build because of the body-part recognition display
 
 ■ 4.6.6 (2026-12-18)
 
