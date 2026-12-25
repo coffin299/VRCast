@@ -92,7 +92,9 @@ namespace VRCast.Tracking
             // 体が無ければ送らない
             BodyTrackingFrame body = default;
             bool hasBody = _body != null && _body.TryGetBody(out body) && body.HasPose;
-            bool hasFace = _face != null && _face.TryGetFrame(out FaceTrackingFrame face);
+            // out の途中打ち切りでも、後で頭の向きを読むので先に空フレームを置く
+            FaceTrackingFrame face = default;
+            bool hasFace = _face != null && _face.TryGetFrame(out face);
             if (!hasBody)
             {
                 Status = "no-body";
