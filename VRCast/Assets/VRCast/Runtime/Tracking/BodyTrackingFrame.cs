@@ -64,6 +64,9 @@ namespace VRCast.Tracking
         public float RootImageWidth;
         public float RootWorldWidth;
 
+        // 部屋位置の原点が腰なら true。肩と胸なら false（古いトラッカーは腰だけなので true）
+        public bool RootFromHips;
+
         // 映像の縦横比（幅/高さ。古いトラッカーは 0）
         public float ImageAspect;
     }

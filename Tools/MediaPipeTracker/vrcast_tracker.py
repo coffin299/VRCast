@@ -21,7 +21,7 @@ VRCast から同じ手順で起動・カメラ一覧取得ができる。
     headVisibility head の各点の可視度
     legs        左腰・右腰・左膝・右膝・左足首・右足首・左足先・右足先・左かかと・右かかとの world 座標（m）
     legVisibility legs の各点の可視度
-    root        腰（腰が無ければ肩と胸）の画像上の位置と肩幅（x, y, 画像上の肩幅, 実寸の肩幅 m。無ければ空）
+    root        腰（腰が無ければ肩と胸）の画像上の位置と肩幅（x, y, 画像上の肩幅, 実寸の肩幅 m, 腰原点なら 1。無ければ空）
     imageAspect 映像の幅 / 高さ（部屋移動の上下スケール用）
     leftHand    左手 21 点の world 座標（映っていなければ空）
     rightHand   右手 21 点の world 座標（映っていなければ空）
@@ -1254,6 +1254,32 @@ def chest_from_shoulders(left_shoulder, right_shoulder):
             shoulder_y + down_y / length * scale)
 
 
+class RootOrigin:
+    """部屋位置の原点。腰は見え始めと隠れ終わりで閾値を分け、原点が頻繁に切り替わらないようにする。"""
+
+    # 腰を原点にし始める可視度と、腰原点をやめる可視度
+    ENTER = 0.6
+    LEAVE = 0.4
+
+    def __init__(self):
+        # 直前まで腰を原点にしていたか
+        self.hips = False
+
+    def update(self, hip_visibility):
+        """両腰の低い方の可視度から、今フレームも腰を原点にするかを返す。"""
+        if self.hips:
+            # 一度腰にしたら、はっきり見えなくなるまで腰のまま
+            self.hips = hip_visibility >= self.LEAVE
+        else:
+            # 腰へ切り替えるのは、両腰が十分見えてから
+            self.hips = hip_visibility >= self.ENTER
+        return self.hips
+
+
+# 部屋位置の原点判定。フレームをまたいで腰原点を保つ
+_root_origin = RootOrigin()
+
+
 def root_values(image, world):
     """部屋位置の原点と肩幅を返す。腰が見えれば腰、無ければ肩と胸を原点にする。"""
     left_hip = image[POSE_LEFT_HIP]
@@ -1263,8 +1289,8 @@ def root_values(image, world):
     # 肩が無いと肩幅も奥行きも出せない
     if min(left_shoulder.visibility, right_shoulder.visibility) < 0.5:
         return []
-    # 腰が見えていれば腰を原点にする
-    hips_visible = min(left_hip.visibility, right_hip.visibility) >= 0.5
+    # 腰が見えていれば腰を原点にする。境目で原点が揺れないよう閾値を分ける
+    hips_visible = _root_origin.update(min(left_hip.visibility, right_hip.visibility))
     if hips_visible:
         origin_x = (left_hip.x + right_hip.x) * 0.5
         origin_y = (left_hip.y + right_hip.y) * 0.5
@@ -1281,7 +1307,9 @@ def root_values(image, world):
     world_width = ((right_world.x - left_world.x) ** 2
                    + (right_world.y - left_world.y) ** 2
                    + (right_world.z - left_world.z) ** 2) ** 0.5
-    return rounded((origin_x, origin_y, image_width, world_width))
+    # 末尾は原点の種類。1 なら腰、0 なら肩と胸
+    return rounded((origin_x, origin_y, image_width, world_width,
+                    1.0 if hips_visible else 0.0))
 
 
 def distance(a, b):

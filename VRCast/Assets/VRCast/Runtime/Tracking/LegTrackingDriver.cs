@@ -88,6 +88,9 @@ namespace VRCast.Tracking
         private bool _rootMissing;
         private Vector3 _lastRootCamera;
         private bool _hasLastRootCamera;
+
+        // 直前の部屋位置が腰原点だったか。切り替わっても歩いた距離は残す
+        private bool _walkRootFromHips;
         private bool _hipMoved;
         private bool _hipPositionTaken;
         private Vector3 _walkNeutral;
@@ -791,6 +794,7 @@ namespace VRCast.Tracking
                 {
                     _walkOffset = Vector3.zero;
                     _hasLastRootCamera = false;
+                    _rootMissing = false;
                     if (_hipMoved)
                     {
                         _hips.localPosition = _hipRestPosition;
@@ -801,12 +805,18 @@ namespace VRCast.Tracking
                 return;
             }
 
-            // 腰が見えたら腰、見えなければ肩と胸が原点。原点が切り替わった・大きく飛んだときは開始位置を取り直す
-            bool jumped = _hasLastRootCamera && Vector3.Distance(camera, _lastRootCamera) > 0.45f;
-            if (!_walkCalibrated || _rootMissing || jumped)
+            // 最初に映った場所を開始位置にする（顔の向きのリセットで取り直す）
+            if (!_walkCalibrated)
             {
                 _walkNeutral = camera;
+                _walkRootFromHips = frame.RootFromHips;
                 _walkCalibrated = true;
+            }
+            else if (!_rootMissing && _hasLastRootCamera && frame.RootFromHips != _walkRootFromHips)
+            {
+                // 腰と肩と胸で原点が切り替わった分だけ開始位置をずらし、歩いた距離は残す
+                _walkNeutral += camera - _lastRootCamera;
+                _walkRootFromHips = frame.RootFromHips;
             }
 
             _rootMissing = false;

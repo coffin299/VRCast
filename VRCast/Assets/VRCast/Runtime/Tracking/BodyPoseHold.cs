@@ -27,6 +27,7 @@ namespace VRCast.Tracking
             latest.RootImageY = held.RootImageY;
             latest.RootImageWidth = held.RootImageWidth;
             latest.RootWorldWidth = held.RootWorldWidth;
+            latest.RootFromHips = held.RootFromHips;
             latest.ImageAspect = held.ImageAspect;
             return latest;
         }

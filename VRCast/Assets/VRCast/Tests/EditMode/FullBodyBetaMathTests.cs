@@ -120,6 +120,7 @@ namespace VRCast.Tests
                 },
                 HasRoot = true,
                 RootImageX = 0.4f,
+                RootFromHips = true,
             };
             var latest = new BodyTrackingFrame
             {
@@ -132,6 +133,7 @@ namespace VRCast.Tests
             Assert.That(kept.Left.Shoulder, Is.EqualTo(new Vector3(0.1f, 0.2f, 0.3f)));
             Assert.That(kept.HasRoot, Is.True);
             Assert.That(kept.RootImageX, Is.EqualTo(0.4f).Within(1e-5f));
+            Assert.That(kept.RootFromHips, Is.True);
             Assert.That(kept.Left.HasHand, Is.True);
         }
     }

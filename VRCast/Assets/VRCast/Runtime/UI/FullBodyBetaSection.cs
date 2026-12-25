@@ -186,17 +186,20 @@ namespace VRCast.UI
         {
             // タブ内に募集文を出し、押すと開発ブランチを開く
             GuiControls.Hint(Loc.T(
-                "Looking for contributors (" + ContributorUrl + ")",
-                "コントリビューターを募集しています(" + ContributorUrl + ")",
-                "기여자를 모집합니다 (" + ContributorUrl + ")",
-                "正在招募贡献者 (" + ContributorUrl + ")",
-                "正在招募貢獻者 (" + ContributorUrl + ")"));
+                "Looking for contributors\n(" + ContributorUrl + ")",
+                "コントリビューターを募集しています\n(" + ContributorUrl + ")",
+                "기여자를 모집합니다\n(" + ContributorUrl + ")",
+                "正在招募贡献者\n(" + ContributorUrl + ")",
+                "正在招募貢獻者\n(" + ContributorUrl + ")"));
             if (GUILayout.Button(
-                    Loc.T("Open contributor branch", "募集ページを開く", "모집 페이지 열기", "打开招募页面", "開啟招募頁面"),
+                    Loc.T("Open GitHub", "GitHubを開く", "GitHub 열기", "打开 GitHub", "開啟 GitHub"),
                     GuiControls.Shrinkable))
             {
                 Application.OpenURL(ContributorUrl);
             }
+
+            // 募集文とボタンをひとまとまりにし、線はボタンの下へ移す
+            GuiControls.EndHintGroup();
         }
 
         private void DrawPoseModel()
@@ -360,11 +363,11 @@ namespace VRCast.UI
             UiTheme theme = _uprightOverlayTheme;
             GUILayout.FlexibleSpace();
             GUILayout.Label(Loc.T(
-                "Stand straight — both shoulders visible",
-                "まっすぐ立ってください（両肩が見えるように）",
-                "바로 서 주세요 (양어깨가 보이게)",
-                "请站直（露出双肩）",
-                "請站直（露出雙肩）"), _uprightPromptStyle);
+                "Stand straight\n(both shoulders visible)",
+                "まっすぐ立ってください\n（両肩が見えるように）",
+                "바로 서 주세요\n(양어깨가 보이게)",
+                "请站直\n（露出双肩）",
+                "請站直\n（露出雙肩）"), _uprightPromptStyle);
             int seconds = Mathf.CeilToInt(_uprightOverlaySection.UprightCalibrationRemaining);
             GUILayout.Label(Loc.T($"Recording in {seconds}...", $"{seconds} 秒後に記録します…",
                 $"{seconds}초 후 기록합니다…", $"{seconds} 秒后开始记录…", $"{seconds} 秒後開始記錄…"),
@@ -406,10 +409,11 @@ namespace VRCast.UI
             BodyTrackingFrame frame = default;
             bool hasBody = _body != null && _body.TryGetBody(out frame) && frame.HasPose;
 
-            GuiControls.Hint(Part(Loc.T("Face", "顔", "얼굴", "脸", "臉"), face)
+            // 認識だけ緑にするため、色タグを解釈する補足で出す
+            GuiControls.HintRich(Part(Loc.T("Face", "顔", "얼굴", "脸", "臉"), face)
                 + "    " + Part(Loc.T("Body", "体", "몸", "身体", "身體"), hasBody));
-            GuiControls.Hint(Side("L", frame.Left, frame.LeftLeg, hasBody));
-            GuiControls.Hint(Side("R", frame.Right, frame.RightLeg, hasBody));
+            GuiControls.HintRich(Side("L", frame.Left, frame.LeftLeg, hasBody));
+            GuiControls.HintRich(Side("R", frame.Right, frame.RightLeg, hasBody));
         }
 
         private static string Side(string side, ArmTrackingData arm, LegTrackingData leg, bool hasBody)
@@ -450,9 +454,20 @@ namespace VRCast.UI
         private static string Part(string name, bool seen)
         {
             // 認識できた部位と、映っていない部位を並べる
-            return name + " " + (seen
+            string state = seen
                 ? Loc.T("yes", "認識", "인식", "识别", "辨識")
-                : Loc.T("no", "なし", "없음", "无", "無"));
+                : Loc.T("no", "なし", "없음", "无", "無");
+            if (seen)
+            {
+                // 認識の文字だけテーマの緑にする。なしはこれまでの控えめな色のまま
+                UiTheme theme = UiTheme.Current;
+                Color color = theme != null
+                    ? theme.HintSuccess.normal.textColor
+                    : new Color(0.2f, 0.51f, 0.3f, 1f);
+                state = "<color=#" + ColorUtility.ToHtmlStringRGB(color) + ">" + state + "</color>";
+            }
+
+            return name + " " + state;
         }
     }
 }

@@ -1532,11 +1532,11 @@ namespace VRCast.UI
             UiTheme theme = _tiltOverlayTheme;
             GUILayout.FlexibleSpace();
             GUILayout.Label(Loc.T(
-                "Stand straight — both shoulders visible",
-                "まっすぐ立ってください（両肩が見えるように）",
-                "바로 서 주세요 (양어깨가 보이게)",
-                "请站直（露出双肩）",
-                "請站直（露出雙肩）"), _tiltPromptStyle);
+                "Stand straight\n(both shoulders visible)",
+                "まっすぐ立ってください\n（両肩が見えるように）",
+                "바로 서 주세요\n(양어깨가 보이게)",
+                "请站直\n（露出双肩）",
+                "請站直\n（露出雙肩）"), _tiltPromptStyle);
             int seconds = Mathf.CeilToInt(_tiltOverlayRecorder.Remaining);
             GUILayout.Label(Loc.T($"Recording in {seconds}...", $"{seconds} 秒後に記録します…",
                 $"{seconds}초 후 기록합니다…", $"{seconds} 秒后开始记录…", $"{seconds} 秒後開始記錄…"),
