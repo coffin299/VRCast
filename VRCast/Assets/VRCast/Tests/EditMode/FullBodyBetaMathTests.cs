@@ -5,7 +5,7 @@ using VRCast.Tracking;
 namespace VRCast.Tests
 {
     /// <summary>
-    /// 全身トラッキング（ベータ）の純粋関数（ヒステリシス・腰・部屋位置・接地・脊柱分配）を検証する。
+    /// 全身トラッキング(ベータ)の純粋関数（ヒステリシス・腰・部屋位置・接地・脊柱分配）を検証する。
     /// </summary>
     public class FullBodyBetaMathTests
     {
@@ -87,6 +87,20 @@ namespace VRCast.Tests
             Quaternion combined = first * second;
             Assert.That(Quaternion.Angle(combined, delta), Is.LessThan(0.1f));
             Assert.That(SpineDistribute.Share(delta, 0, 0), Is.EqualTo(Quaternion.identity));
+        }
+
+        [Test]
+        public void WalkCycle_OppositeFeetAndAdvancesWithDistance()
+        {
+            // 半周期ずらすと左右の上げ下げが逆になる
+            WalkCycle.Foot(0.25f, true, 0.6f, 0.1f, out _, out float leftLift);
+            WalkCycle.Foot(0.25f, false, 0.6f, 0.1f, out _, out float rightLift);
+            Assert.That(leftLift, Is.GreaterThan(0.05f));
+            Assert.That(rightLift, Is.EqualTo(0f).Within(1e-4f));
+
+            // 歩幅ぶん進むと位相が 1 周する
+            Assert.That(WalkCycle.Advance(0f, 0.6f, 0.6f), Is.EqualTo(0f).Within(1e-4f));
+            Assert.That(WalkCycle.Advance(0.1f, 0.15f, 0.6f), Is.EqualTo(0.35f).Within(1e-4f));
         }
     }
 }

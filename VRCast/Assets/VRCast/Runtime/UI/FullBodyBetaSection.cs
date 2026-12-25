@@ -6,7 +6,7 @@ using VRCast.Tracking;
 namespace VRCast.UI
 {
     /// <summary>
-    /// 全身トラッキング（ベータ）タブ。MediaPipe の腰・脚・部屋移動をここで切り替える。
+    /// 全身トラッキング(ベータ)タブ。MediaPipe の腰・脚・部屋移動をここで切り替える。
     /// 通常のトラッキングタブとは操作を分け、ON のあいだは競合する体の動きを止める。
     /// </summary>
     public class FullBodyBetaSection
@@ -24,7 +24,7 @@ namespace VRCast.UI
         {
             _avatar.Refresh();
             GuiControls.BeginCard(Loc.T(
-                "Full body tracking (beta)", "全身トラッキング（ベータ）", "전신 트래킹 (베타)",
+                "Full body tracking (beta)", "全身トラッキング(ベータ)", "전신 트래킹 (베타)",
                 "全身追踪（测试版）", "全身追蹤（測試版）"));
 
             GuiControls.Hint(Loc.T(
@@ -50,7 +50,7 @@ namespace VRCast.UI
 
             _settings.trackingLegs = GUILayout.Toggle(
                 _settings.trackingLegs,
-                Loc.T("Enable full body tracking (beta)", "全身トラッキング（ベータ）を有効にする",
+                Loc.T("Enable full body tracking (beta)", "全身トラッキング(ベータ)を有効にする",
                     "전신 트래킹 (베타) 사용", "启用全身追踪（测试版）", "啟用全身追蹤（測試版）"));
 
             DrawPoseModel();
@@ -67,11 +67,11 @@ namespace VRCast.UI
                 Loc.T("Walk around the room (not fixed)", "部屋を歩き回る（固定しない）", "방 안을 걸어 다니기 (고정 안 함)",
                     "在房间里走动（不固定）", "在房間裡走動（不固定）"));
             GuiControls.Hint(Loc.T(
-                "Moves left/right, nearer/farther and up/down with where you stand. The first position is the start. Reset Head sets the start again. Off by default: you stay in place, but crouching and jumping still move the hips up and down.",
-                "立っている位置に合わせて、左右・奥行き・上下へ動きます。最初に映った場所が開始位置です。顔の向きのリセットで開始位置も取り直します。既定は OFF で、その場に固定したまま、しゃがみやジャンプの上下だけ動きます。",
-                "서 있는 위치에 맞춰 좌우·앞뒤·위아래로 움직입니다. 처음 보인 곳이 시작 위치입니다. 얼굴 방향 초기화로 시작 위치도 다시 잡습니다. 기본은 꺼짐이며, 제자리에 고정된 채 앉기·점프의 위아래만 움직입니다.",
-                "按站立位置左右、前后、上下移动。第一次出现的位置是起点。重置头部朝向时也会重设起点。默认关闭：停在原地，但蹲下和跳跃仍会上下移动腰部。",
-                "按站立位置左右、前後、上下移動。第一次出現的位置是起點。重設頭部朝向時也會重設起點。預設關閉：停在原地，但蹲下和跳躍仍會上下移動腰部。"));
+                "Moves left/right, nearer/farther and up/down with where you stand. Walking still works when the feet are out of frame, as long as the hips and shoulders are visible, and the feet step as if walking. The first position is the start. Reset Head sets the start again. Off by default: you stay in place, but crouching and jumping still move the hips up and down.",
+                "立っている位置に合わせて、左右・奥行き・上下へ動きます。足が映っていなくても、腰と肩が映っていれば動きます。そのあいだ足は歩くように動きます。最初に映った場所が開始位置です。顔の向きのリセットで開始位置も取り直します。既定は OFF で、その場に固定したまま、しゃがみやジャンプの上下だけ動きます。",
+                "서 있는 위치에 맞춰 좌우·앞뒤·위아래로 움직입니다. 발이 보이지 않아도 허리와 어깨가 보이면 움직입니다. 그동안 발은 걷는 것처럼 움직입니다. 처음 보인 곳이 시작 위치입니다. 얼굴 방향 초기화로 시작 위치도 다시 잡습니다. 기본은 꺼짐이며, 제자리에 고정된 채 앉기·점프의 위아래만 움직입니다.",
+                "按站立位置左右、前后、上下移动。即使脚不在画面中，只要腰和肩可见也能走动。这时脚会像走路一样迈步。第一次出现的位置是起点。重置头部朝向时也会重设起点。默认关闭：停在原地，但蹲下和跳跃仍会上下移动腰部。",
+                "按站立位置左右、前後、上下移動。即使腳不在畫面中，只要腰和肩可見也能走動。這時腳會像走路一樣邁步。第一次出現的位置是起點。重設頭部朝向時也會重設起點。預設關閉：停在原地，但蹲下和跳躍仍會上下移動腰部。"));
 
             _settings.trackingHipTilt = GuiControls.Slider(
                 Loc.T("Hip tilt strength", "腰の傾きの強さ", "허리 기울기 강도", "腰部倾斜强度", "腰部傾斜強度"),
@@ -101,8 +101,11 @@ namespace VRCast.UI
             }
             else
             {
-                GuiControls.Hint(Loc.T("Legs: not visible (idle pose)", "脚: 映っていません（待機ポーズ）",
-                    "다리: 보이지 않음 (대기 포즈)", "腿：未拍到（待机姿势）", "腿：未拍到（待機姿勢）"));
+                GuiControls.Hint(_settings.trackingLegsWalk
+                    ? Loc.T("Legs: not visible (walking uses hip position)", "脚: 映っていません（腰の位置で移動します）",
+                        "다리: 보이지 않음 (허리 위치로 이동)", "腿：未拍到（按腰部位置移动）", "腿：未拍到（依腰部位置移動）")
+                    : Loc.T("Legs: not visible (idle pose)", "脚: 映っていません（待機ポーズ）",
+                        "다리: 보이지 않음 (대기 포즈)", "腿：未拍到（待机姿势）", "腿：未拍到（待機姿勢）"));
             }
 
             GuiControls.Hint(Loc.T(

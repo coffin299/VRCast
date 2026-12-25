@@ -211,7 +211,7 @@ namespace VRCast.UI
             {
                 GuiControls.Hint(Loc.T(
                     "Turned off while full body tracking (beta) is on. Your previous setting returns when you turn it off.",
-                    "全身トラッキング（ベータ）が ON のあいだは使えません。OFF にすると、それまでの設定に戻ります。",
+                    "全身トラッキング(ベータ)が ON のあいだは使えません。OFF にすると、それまでの設定に戻ります。",
                     "전신 트래킹(MediaPipe)이 켜져 있는 동안에는 사용할 수 없습니다. 끄면 이전 설정으로 돌아갑니다.",
                     "全身追踪（MediaPipe）开启期间无法使用。关闭后会恢复原来的设置。",
                     "全身追蹤（MediaPipe）開啟期間無法使用。關閉後會恢復原來的設定。"));
@@ -331,7 +331,7 @@ namespace VRCast.UI
             {
                 GuiControls.Hint(Loc.T(
                     "Full body tracking (beta) is on the Full body (beta) tab.",
-                    "全身トラッキング（ベータ）は「全身（ベータ）」タブで切り替えます。",
+                    "全身トラッキング(ベータ)は「全身トラッキング(ベータ)」タブで切り替えます。",
                     "전신 트래킹(베타)은 「전신 (베타)」 탭에서 전환합니다.",
                     "全身追踪（测试版）请在“全身（测试）”标签页开关。",
                     "全身追蹤（測試版）請在「全身（測試）」分頁開關。"));
@@ -656,7 +656,7 @@ namespace VRCast.UI
 
         private void DrawTorso()
         {
-            // 全身トラッキング（ベータ）中は胴を Pose 側が担当するため、表示は OFF にして触れない
+            // 全身トラッキング(ベータ)中は胴を Pose 側が担当するため、表示は OFF にして触れない
             bool fullBody = LegTrackingDriver.BlocksOtherMotion(_settings);
             _settings.trackingTorso = GuiControls.ToggleUnlessLocked(
                 _settings.trackingTorso, fullBody,
@@ -666,7 +666,7 @@ namespace VRCast.UI
             {
                 GuiControls.Hint(Loc.T(
                     "Turned off while full body tracking (beta) is on. Your previous setting returns when you turn it off.",
-                    "全身トラッキング（ベータ）が ON のあいだは使えません。OFF にすると、それまでの設定に戻ります。",
+                    "全身トラッキング(ベータ)が ON のあいだは使えません。OFF にすると、それまでの設定に戻ります。",
                     "전신 트래킹(베타)이 켜져 있는 동안에는 사용할 수 없습니다. 끄면 이전 설정으로 돌아갑니다.",
                     "全身追踪（测试版）开启期间无法使用。关闭后会恢复原来的设置。",
                     "全身追蹤（測試版）開啟期間無法使用。關閉後會恢復原來的設定。"));
@@ -1364,7 +1364,7 @@ namespace VRCast.UI
             GuiControls.Hint(fullBody
                 ? Loc.T(
                     "Turned off while full body tracking (beta) is on. Your previous settings return when you turn it off.",
-                    "全身トラッキング（ベータ）が ON のあいだは使えません。OFF にすると、それまでの設定に戻ります。",
+                    "全身トラッキング(ベータ)が ON のあいだは使えません。OFF にすると、それまでの設定に戻ります。",
                     "전신 트래킹(MediaPipe)이 켜져 있는 동안에는 사용할 수 없습니다. 끄면 이전 설정으로 돌아갑니다.",
                     "全身追踪（MediaPipe）开启期间无法使用。关闭后会恢复原来的设置。",
                     "全身追蹤（MediaPipe）開啟期間無法使用。關閉後會恢復原來的設定。")

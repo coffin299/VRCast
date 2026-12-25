@@ -416,13 +416,13 @@ namespace VRCast.Core
         // Pose モデル（既定 Full。Lite は軽量）
         public PoseModel trackingPoseModel = PoseModel.Full;
 
-        // 全身トラッキング（ベータ）の腰の傾きの強さ（0〜1。既定 0.7）
+        // 全身トラッキング(ベータ)の腰の傾きの強さ（0〜1。既定 0.7）
         public float trackingHipTilt = 0.7f;
 
-        // 全身トラッキング（ベータ）の腰移動の強さ（0〜1。既定 0.7）
+        // 全身トラッキング(ベータ)の腰移動の強さ（0〜1。既定 0.7）
         public float trackingHipMove = 0.7f;
 
-        // 全身（ベータ）の新設定を一度だけ既定へそろえた印（古い設定ファイルには無いので 0）
+        // 全身トラッキング(ベータ)の新設定を一度だけ既定へそろえた印（古い設定ファイルには無いので 0）
         public int trackingFullBodyBetaVersion;
 
         // 腕の位置をアバターの体格に合わせる（手首の位置を写して IK で届かせ、顔の近くの手は顔を基準にする。OFF なら腕の向きだけ合わせる）
@@ -1392,7 +1392,7 @@ namespace VRCast.Core
                 trackerMode = TrackerMode.Fluid;
             }
 
-            // 旧設定に無い全身（ベータ）項目は、一度だけ既定値へそろえる
+            // 旧設定に無い全身トラッキング(ベータ)項目は、一度だけ既定値へそろえる
             if (trackingFullBodyBetaVersion < 1)
             {
                 trackingPoseModel = PoseModel.Full;

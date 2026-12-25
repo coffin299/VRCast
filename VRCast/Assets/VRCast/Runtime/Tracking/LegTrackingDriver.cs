@@ -4,7 +4,7 @@ using VRCast.Core;
 namespace VRCast.Tracking
 {
     /// <summary>
-    /// MediaPipe の腰・膝・足首・足先・かかとをアバターの全身（ベータ）へ適用する。
+    /// MediaPipe の腰・膝・足首・足先・かかとをアバターの全身トラッキング(ベータ)へ適用する。
     /// 腰は yaw / roll / pitch、歩き回るときは画像位置と肩幅の実寸から部屋の 3 軸へ動かす。
     /// 腰 → 膝 → 足首の 2 関節 IK で脚を曲げ、接地中の足は滑らないよう水平位置を固定する。
     /// 上半身の傾き（FaceTrackingDriver）と足の固定（FootPlanter）の後、腕（HandTrackingDriver）の前に実行する。
@@ -90,6 +90,12 @@ namespace VRCast.Tracking
         private Vector3 _walkOffset;
         private float _floorY;
         private bool _floorTaken;
+
+        // 脚が映らないあいだの歩行アニメ。位相は進んだ距離で進める
+        private float _gaitPhase;
+        private float _gaitWeight;
+        private float _gaitSpeed;
+        private Vector3 _gaitMove;
 
         // 使い始めに記録した待機ポーズへ戻しているあいだ true（戻り切ったらボーンを触らない）
         private bool _engaged;
@@ -279,9 +285,12 @@ namespace VRCast.Tracking
             UpdateLeg(_right, rightData, received, fresh, now);
             UpdateHips(leftData, rightData, frame, received, fresh, now);
             LegsVisible = (_left != null && _left.HeldVisible) || (_right != null && _right.HeldVisible);
-            IsTracking = received && ((_left != null && _left.Weight > 0f) || (_right != null && _right.Weight > 0f));
+            bool rootAlive = received && frame.HasRoot;
+            IsTracking = received && (HasWeight(_left) || HasWeight(_right) || rootAlive || _hipMoved);
 
-            if (!HasWeight(_left) && !HasWeight(_right) && _hipWeight <= 0f)
+            // 脚が消えても、腰の位置が取れていれば歩き回りと歩行アニメを続ける
+            if (!HasWeight(_left) && !HasWeight(_right) && _hipWeight <= 0f && !rootAlive && !_hipMoved
+                && _gaitWeight <= 0f)
             {
                 if (_engaged)
                 {
@@ -301,6 +310,10 @@ namespace VRCast.Tracking
                     _engaged = false;
                     _hasHipDirection = false;
                     _hipMoved = false;
+                    _gaitPhase = 0f;
+                    _gaitWeight = 0f;
+                    _gaitSpeed = 0f;
+                    _gaitMove = Vector3.zero;
                 }
 
                 return;
@@ -317,10 +330,21 @@ namespace VRCast.Tracking
             // 腰の向きと位置を合わせてから胴と脚を合わせる（後から腰を動かすと、合わせた足がずれる）
             UpdatePitch(frame, received);
             ApplyHipPose();
+            Vector3 previousWalk = _walkOffset;
             ApplyWalk(frame, received);
+            UpdateGait(previousWalk);
             ApplySpine(frame, received, mirror);
             Apply(_left);
             Apply(_right);
+            ApplyGait(_left, true);
+            ApplyGait(_right, false);
+
+            // 脚も歩行アニメも止まっていれば待機ポーズへ戻す
+            if (!HasWeight(_left) && !HasWeight(_right) && _gaitWeight <= 0f)
+            {
+                Restore(_left);
+                Restore(_right);
+            }
         }
 
         private static bool HasWeight(Leg leg)
@@ -449,7 +473,8 @@ namespace VRCast.Tracking
             LegTrackingData left, LegTrackingData right, BodyTrackingFrame frame, bool received, bool fresh, float now)
         {
             _hipLine.SmoothTimeFloor = MotionSmoothingLevels.ArmSmoothTimeFloor(_settings.trackingSmoothing);
-            bool both = received && ((_left != null && _left.HeldVisible) && (_right != null && _right.HeldVisible));
+            // 脚が隠れていても、両腰が見えていれば向きは取る
+            bool both = received && _left != null && _right != null && _left.HipVisible && _right.HipVisible;
             if (both)
             {
                 if (fresh || !_hipLine.HasValue)
@@ -854,6 +879,97 @@ namespace VRCast.Tracking
             ApplySpineShare(_chest, delta, _spine != null ? 1 : 0, count);
             int upperIndex = (_spine != null ? 1 : 0) + (_chest != null ? 1 : 0);
             ApplySpineShare(_upperChest, delta, upperIndex, count);
+        }
+
+        private void UpdateGait(Vector3 previousWalk)
+        {
+            // 水平に動いた速さで、脚が見えないときの歩行アニメの強さを決める
+            float dt = Mathf.Max(Time.deltaTime, 1e-5f);
+            Vector3 delta = _walkOffset - previousWalk;
+            Vector3 flat = new Vector3(delta.x, 0f, delta.z);
+            float speed = flat.magnitude / dt;
+            _gaitSpeed = Mathf.Lerp(_gaitSpeed, speed, 1f - Mathf.Exp(-dt / 0.08f));
+            if (flat.sqrMagnitude > 1e-8f)
+            {
+                // 足を振る向きは、今動いている方向に合わせる
+                _gaitMove = Vector3.Lerp(_gaitMove, flat.normalized, 1f - Mathf.Exp(-dt / 0.08f));
+            }
+
+            bool stepping = _settings.trackingLegsWalk && !LegsVisible && _gaitSpeed >= WalkCycle.MinSpeed;
+            _gaitWeight = Mathf.MoveTowards(_gaitWeight, stepping ? 1f : 0f, dt / FadeSeconds);
+            if (_gaitWeight <= 0f)
+            {
+                return;
+            }
+
+            float legLength = AverageLegLength();
+            float stride = Mathf.Max(legLength * WalkCycle.StridePerLeg, 0.25f);
+            _gaitPhase = WalkCycle.Advance(_gaitPhase, _gaitSpeed * dt * _gaitWeight, stride);
+        }
+
+        private float AverageLegLength()
+        {
+            // 取れた脚の長さの平均。無ければ標準的な長さ
+            float sum = 0f;
+            int count = 0;
+            if (_left != null)
+            {
+                sum += Vector3.Distance(_left.Upper.position, _left.Lower.position)
+                    + Vector3.Distance(_left.Lower.position, _left.Foot.position);
+                count++;
+            }
+
+            if (_right != null)
+            {
+                sum += Vector3.Distance(_right.Upper.position, _right.Lower.position)
+                    + Vector3.Distance(_right.Lower.position, _right.Foot.position);
+                count++;
+            }
+
+            return count > 0 ? sum / count : 0.8f;
+        }
+
+        private void ApplyGait(Leg leg, bool left)
+        {
+            // 脚が追従中、または歩行アニメが止まっているときは触らない
+            if (leg == null || leg.Weight > 0f || _gaitWeight <= 0f)
+            {
+                return;
+            }
+
+            Restore(leg);
+            float legLength = Vector3.Distance(leg.Upper.position, leg.Lower.position)
+                + Vector3.Distance(leg.Lower.position, leg.Foot.position);
+            float stride = Mathf.Max(legLength * WalkCycle.StridePerLeg, 0.25f);
+            float lift = Mathf.Max(legLength * WalkCycle.LiftPerLeg, 0.04f);
+            WalkCycle.Foot(_gaitPhase, left, stride, lift, out float forward, out float height);
+
+            Vector3 direction = transform.rotation * _gaitMove;
+            if (direction.sqrMagnitude < 1e-6f)
+            {
+                direction = transform.forward;
+            }
+            else
+            {
+                direction.Normalize();
+            }
+
+            Vector3 target = leg.Foot.position + direction * forward + Vector3.up * height;
+            if (_floorTaken)
+            {
+                target = FootGrounding.ClampAboveFloor(target, _floorY);
+            }
+
+            Vector3 bend = direction;
+            Quaternion upperRest = leg.Upper.localRotation;
+            Quaternion lowerRest = leg.Lower.localRotation;
+            Quaternion footRest = leg.Foot.localRotation;
+            FootPlanter.Solve(leg.Upper, leg.Lower, leg.Foot, target, bend);
+
+            // 映っていない脚は歩行アニメと待機ポーズを混ぜる
+            leg.Upper.localRotation = Quaternion.Slerp(upperRest, leg.Upper.localRotation, _gaitWeight);
+            leg.Lower.localRotation = Quaternion.Slerp(lowerRest, leg.Lower.localRotation, _gaitWeight);
+            leg.Foot.localRotation = Quaternion.Slerp(footRest, leg.Foot.localRotation, _gaitWeight);
         }
 
         private void ApplySpineShare(Transform bone, Quaternion delta, int index, int count)

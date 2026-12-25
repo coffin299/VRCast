@@ -962,7 +962,7 @@ namespace VRCast.UI
                 case Tab.Tracking:
                     return Loc.T("Tracking", "トラッキング", "트래킹", "追踪", "追蹤");
                 case Tab.FullBodyBeta:
-                    return Loc.T("Full body (beta)", "全身（ベータ）", "전신 (베타)", "全身（测试）", "全身（測試）");
+                    return Loc.T("Full body (beta)", "全身トラッキング(ベータ)", "전신 (베타)", "全身（测试）", "全身（測試）");
                 case Tab.Display:
                     return Loc.T("Display", "表示", "표시", "显示", "顯示");
                 case Tab.Graphics:
