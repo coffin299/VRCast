@@ -21,7 +21,8 @@ MediaPipe Tracker (StreamingAssets/MediaPipeTracker/)
 
   - MediaPipe and MediaPipe Tasks models
       face_landmarker       Face Landmarker (head pose and facial expressions)
-      pose_landmarker_lite  Pose Landmarker (body: shoulders, elbows, wrists)
+      pose_landmarker_full  Pose Landmarker (body: shoulders, elbows, wrists, hips, legs; default)
+      pose_landmarker_lite  Pose Landmarker (body: lighter model)
       hand_landmarker       Hand Landmarker / MediaPipe Hands (hands and fingers)
     Copyright Google LLC
     Apache License 2.0

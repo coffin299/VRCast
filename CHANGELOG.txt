@@ -4,6 +4,22 @@ VRCast 更新履歴 / Changelog
 新しいものが上です。各バージョンは日本語、英語の順に書いています。
 Newest first. Each version is written in Japanese, then English.
 
+■ 未リリース / Unreleased
+
+[日本語]
+- 全身トラッキング（MediaPipe）をトラッキングタブから外し、「全身（ベータ）」タブへ移した
+- 全身（ベータ）で、腰の傾き・前傾、しゃがみとジャンプの上下、背骨の追従、足の接地を追加
+- 全身（ベータ）の「部屋を歩き回る」で、左右だけでなく奥行きと上下にも動くようにした
+- 体の推定モデルを標準（Full）と軽量（Lite）から選べるようにした（既定は標準）
+- 全身（ベータ）が ON のあいだは、競合する体の動きと肩による上半身の操作を使えなくした
+
+[English]
+- Moved MediaPipe full-body tracking from the Tracking tab to the Full body (beta) tab
+- Added hip tilt and lean, crouch and jump height, spine follow, and foot grounding to Full body (beta)
+- Walk around the room in Full body (beta) now moves in depth and height as well as left and right
+- Added a choice of Full (default) or Lite body model
+- While Full body (beta) is on, conflicting body motions and shoulder-based upper-body controls are unavailable
+
 ■ 4.6.6 (2026-12-18)
 
 [日本語]

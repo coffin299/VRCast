@@ -15,6 +15,7 @@ namespace VRCast.UI
         Face,
         Body,
         Tracking,
+        FullBodyBeta,
         Graphics,
         Performance,
         Output,

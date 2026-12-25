@@ -210,8 +210,8 @@ namespace VRCast.UI
             if (fullBody)
             {
                 GuiControls.Hint(Loc.T(
-                    "Turned off while full body tracking (MediaPipe) is on. Your previous setting returns when you turn it off.",
-                    "全身トラッキング（MediaPipe）が ON のあいだは使えません。OFF にすると、それまでの設定に戻ります。",
+                    "Turned off while full body tracking (beta) is on. Your previous setting returns when you turn it off.",
+                    "全身トラッキング（ベータ）が ON のあいだは使えません。OFF にすると、それまでの設定に戻ります。",
                     "전신 트래킹(MediaPipe)이 켜져 있는 동안에는 사용할 수 없습니다. 끄면 이전 설정으로 돌아갑니다.",
                     "全身追踪（MediaPipe）开启期间无法使用。关闭后会恢复原来的设置。",
                     "全身追蹤（MediaPipe）開啟期間無法使用。關閉後會恢復原來的設定。"));
@@ -325,10 +325,16 @@ namespace VRCast.UI
                 "电脑负载为本机 CPU 负载的参考（MediaPipe 在节能模式、OpenSeeFace 在低负载模式下会降低）",
                 "電腦負載為本機 CPU 負載的參考（MediaPipe 在節能模式、OpenSeeFace 在低負載模式下會降低）"));
 
-            // 全身トラッキングは入力元のすぐ下（MediaPipe の体を使うときだけ。一覧から離れないように）
-            if (TrackingSourceInfo.HasArms(_settings.trackingSource))
+            // MediaPipe の全身は専用タブへ移した（入力元のすぐ下に案内だけ残す）
+            if (TrackingSourceInfo.HasArms(_settings.trackingSource)
+                && !TrackingSourceInfo.HasFullBody(_settings.trackingSource))
             {
-                DrawMediaPipeBody();
+                GuiControls.Hint(Loc.T(
+                    "Full body tracking (beta) is on the Full body (beta) tab.",
+                    "全身トラッキング（ベータ）は「全身（ベータ）」タブで切り替えます。",
+                    "전신 트래킹(베타)은 「전신 (베타)」 탭에서 전환합니다.",
+                    "全身追踪（测试版）请在“全身（测试）”标签页开关。",
+                    "全身追蹤（測試版）請在「全身（測試）」分頁開關。"));
             }
         }
 
@@ -583,68 +589,6 @@ namespace VRCast.UI
             }
         }
 
-        private void DrawMediaPipeBody()
-        {
-            GUILayout.BeginHorizontal();
-            _settings.trackingLegs = GUILayout.Toggle(
-                _settings.trackingLegs,
-                Loc.T("Full body tracking (MediaPipe)", "全身トラッキング（MediaPipe）", "전신 트래킹 (MediaPipe)",
-                    "全身追踪（MediaPipe）", "全身追蹤（MediaPipe）"),
-                GUILayout.ExpandWidth(false));
-            UiTheme theme = UiTheme.Current;
-            GUILayout.Label(
-                Loc.T("Experimental, not recommended", "試験的・非推奨", "실험적 · 비권장", "试验性 · 不推荐", "試驗性 · 不推薦"),
-                theme != null ? theme.ErrorText : GUI.skin.label,
-                GUILayout.ExpandWidth(false));
-            GUILayout.FlexibleSpace();
-            GUILayout.EndHorizontal();
-            GuiControls.Hint(Loc.T(
-                "Bends the hips and legs to match your pose when your whole body is in frame. The foot follows the heel and toes when both are visible. A face close-up or a desk leaves the legs in the idle pose. Off by default.",
-                "全身がカメラに映っているとき、腰の向きと脚の曲げを合わせます。かかとと足先が映っていれば足の向きも合わせます。顔のアップや机に座って足が映らないときは待機ポーズのままです。既定は OFF。",
-                "전신이 카메라에 보일 때 허리 방향과 다리 굽힘을 맞춥니다. 발뒤꿈치와 발끝이 보이면 발의 방향도 맞춥니다. 얼굴 클로즈업이나 책상에 앉아 발이 안 보이면 대기 포즈 그대로입니다. 기본은 꺼짐.",
-                "全身进入画面时，让腰的朝向和腿的弯曲跟上姿势。脚跟和脚尖都可见时，脚的朝向也会跟上。脸部特写或坐在桌前看不到脚时，腿保持待机姿势。默认关闭。",
-                "全身進入畫面時，讓腰的朝向和腿的彎曲跟上姿勢。腳跟和腳尖都可見時，腳的朝向也會跟上。臉部特寫或坐在桌前看不到腳時，腿保持待機姿勢。預設關閉。"));
-
-            if (!_settings.trackingLegs)
-            {
-                return;
-            }
-
-            // 映像上の位置で腰を動かす。既定はその場に固定
-            _settings.trackingLegsWalk = GUILayout.Toggle(
-                _settings.trackingLegsWalk,
-                Loc.T("Walk around the room (not fixed)", "部屋を歩き回る（固定しない）", "방 안을 걸어 다니기 (고정 안 함)",
-                    "在房间里走动（不固定）", "在房間裡走動（不固定）"));
-            GuiControls.Hint(Loc.T(
-                "Moves the avatar with where you stand in the camera view. The first position is the start. Reset Head sets the start again. Off by default.",
-                "カメラに映った位置に合わせてアバターも動きます。最初に映った場所が開始位置です。顔の向きのリセットで開始位置も取り直します。既定は OFF。",
-                "카메라에 보이는 위치에 맞춰 아바타도 움직입니다. 처음 보인 곳이 시작 위치입니다. 얼굴 방향 초기화로 시작 위치도 다시 잡습니다. 기본은 꺼짐.",
-                "虚拟形象会跟着你在画面中的位置移动。第一次出现的位置是起点。重置头部朝向时也会重设起点。默认关闭。",
-                "虛擬形象會跟著你在畫面中的位置移動。第一次出現的位置是起點。重設頭部朝向時也會重設起點。預設關閉。"));
-
-            var driver = _avatar.Get<LegTrackingDriver>();
-            if (driver == null)
-            {
-                return;
-            }
-
-            if (!driver.IsAvailable)
-            {
-                GuiControls.Hint(Loc.T("Full body: not available for this avatar", "全身: このアバターでは使えません",
-                    "전신: 이 아바타에서는 사용할 수 없음", "全身：此虚拟形象不可用", "全身：此虛擬形象無法使用"));
-            }
-            else if (driver.IsTracking)
-            {
-                GuiControls.Hint(Loc.T("Full body: tracking", "全身: トラッキング中", "전신: 트래킹 중",
-                    "全身：追踪中", "全身：追蹤中"));
-            }
-            else
-            {
-                GuiControls.Hint(Loc.T("Full body: not visible (idle pose)", "全身: 映っていません（待機ポーズ）",
-                    "전신: 보이지 않음 (대기 포즈)", "全身：未拍到（待机姿势）", "全身：未拍到（待機姿勢）"));
-            }
-        }
-
         private void DrawFingertipIdle()
         {
             _settings.trackingIdleWithoutFingertips = GUILayout.Toggle(
@@ -712,10 +656,22 @@ namespace VRCast.UI
 
         private void DrawTorso()
         {
-            _settings.trackingTorso = GUILayout.Toggle(
-                _settings.trackingTorso,
+            // 全身トラッキング（ベータ）中は胴を Pose 側が担当するため、表示は OFF にして触れない
+            bool fullBody = LegTrackingDriver.BlocksOtherMotion(_settings);
+            _settings.trackingTorso = GuiControls.ToggleUnlessLocked(
+                _settings.trackingTorso, fullBody,
                 Loc.T("Upper body twist / tilt (shoulders)", "上半身のひねり・傾き（肩）", "상체 비틀기·기울기 (어깨)",
                     "上半身扭转 / 倾斜（肩部）", "上半身扭轉 / 傾斜（肩部）"));
+            if (fullBody)
+            {
+                GuiControls.Hint(Loc.T(
+                    "Turned off while full body tracking (beta) is on. Your previous setting returns when you turn it off.",
+                    "全身トラッキング（ベータ）が ON のあいだは使えません。OFF にすると、それまでの設定に戻ります。",
+                    "전신 트래킹(베타)이 켜져 있는 동안에는 사용할 수 없습니다. 끄면 이전 설정으로 돌아갑니다.",
+                    "全身追踪（测试版）开启期间无法使用。关闭后会恢复原来的设置。",
+                    "全身追蹤（測試版）開啟期間無法使用。關閉後會恢復原來的設定。"));
+                return;
+            }
 
             // 無効時は状態を出さない
             if (!_settings.trackingTorso)
@@ -1407,8 +1363,8 @@ namespace VRCast.UI
 
             GuiControls.Hint(fullBody
                 ? Loc.T(
-                    "Turned off while full body tracking (MediaPipe) is on. Your previous settings return when you turn it off.",
-                    "全身トラッキング（MediaPipe）が ON のあいだは使えません。OFF にすると、それまでの設定に戻ります。",
+                    "Turned off while full body tracking (beta) is on. Your previous settings return when you turn it off.",
+                    "全身トラッキング（ベータ）が ON のあいだは使えません。OFF にすると、それまでの設定に戻ります。",
                     "전신 트래킹(MediaPipe)이 켜져 있는 동안에는 사용할 수 없습니다. 끄면 이전 설정으로 돌아갑니다.",
                     "全身追踪（MediaPipe）开启期间无法使用。关闭后会恢复原来的设置。",
                     "全身追蹤（MediaPipe）開啟期間無法使用。關閉後會恢復原來的設定。")

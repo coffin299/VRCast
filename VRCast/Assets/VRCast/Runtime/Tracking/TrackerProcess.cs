@@ -107,6 +107,7 @@ namespace VRCast.Tracking
         private bool _startedLowLoad;
         private TrackerMode _startedMode;
         private MotionSmoothing _startedSmoothing;
+        private PoseModel _startedPoseModel;
         private int _startedTrackingFps;
         private ProcessPriority _appliedPriority;
         private ulong _appliedCoreMask;
@@ -523,6 +524,7 @@ namespace VRCast.Tracking
                 || _startedSource != BundledSource || _startedHands != UsesHands()
                 || (mediaPipe
                     ? _startedMode != _settings.trackerMode || _startedSmoothing != _settings.trackingSmoothing
+                        || _startedPoseModel != _settings.trackingPoseModel
                         || _startedTrackingFps != TrackingFps()
                     : _startedLowLoad != _settings.lowLoadMode);
             if (changed)
@@ -586,6 +588,14 @@ namespace VRCast.Tracking
         public static string MediaPipeSmoothingArgument(MotionSmoothing smoothing)
         {
             return smoothing == MotionSmoothing.Lowest ? string.Empty : SmoothingArgument + (int)smoothing;
+        }
+
+        /// <summary>
+        /// MediaPipe 版へ渡す Pose モデル（--pose-model lite / full）。
+        /// </summary>
+        public static string MediaPipePoseModelArgument(PoseModel model)
+        {
+            return model == PoseModel.Lite ? " --pose-model lite" : " --pose-model full";
         }
 
         /// <summary>
@@ -706,6 +716,7 @@ namespace VRCast.Tracking
                 _startedLowLoad = _settings.lowLoadMode;
                 _startedMode = _settings.trackerMode;
                 _startedSmoothing = _settings.trackingSmoothing;
+                _startedPoseModel = _settings.trackingPoseModel;
                 _startedTrackingFps = TrackingFps();
                 bool mediaPipe = _startedSource == TrackingSource.MediaPipe;
                 string arguments = $"-c {camera} -i 127.0.0.1 -p {_startedPort}";
@@ -720,6 +731,7 @@ namespace VRCast.Tracking
                     arguments += MediaPipeModeArgument(_startedMode);
                     arguments += MediaPipeFpsArgument(_startedTrackingFps);
                     arguments += MediaPipeSmoothingArgument(_startedSmoothing);
+                    arguments += MediaPipePoseModelArgument(_startedPoseModel);
                 }
                 else if (_startedLowLoad)
                 {

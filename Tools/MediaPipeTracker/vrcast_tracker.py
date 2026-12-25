@@ -22,6 +22,7 @@ VRCast から同じ手順で起動・カメラ一覧取得ができる。
     legs        左腰・右腰・左膝・右膝・左足首・右足首・左足先・右足先・左かかと・右かかとの world 座標（m）
     legVisibility legs の各点の可視度
     root        腰の画像上の位置と肩幅（x, y, 画像上の肩幅, 実寸の肩幅 m。無ければ空）
+    imageAspect 映像の幅 / 高さ（部屋移動の上下スケール用）
     leftHand    左手 21 点の world 座標（映っていなければ空）
     rightHand   右手 21 点の world 座標（映っていなければ空）
     handTips    指先が画面内か（[左手, 右手] の 1/0。5 本の先がすべて内側なら 1）
@@ -42,6 +43,7 @@ VRCast から同じ手順で起動・カメラ一覧取得ができる。
     --hand-search-every  手が映っていない間、手を探すのを体の推定 N 回に 1 回にする
                          （手が 2 本そろわない間は毎回手のひらの検出からやり直すため重い）
     --hand-every-frame   手が映っている間は、体を間引いたフレームでも手を推定する（指の動きを細かく送る）
+    --pose-model         体のモデル。full（既定）または lite（軽量）
 カメラの読み取りは別スレッドで続け、推定は常に最新のフレームで行う（カメラ待ちで推定を止めない）。
 
 状態ログ（VRCast のデバッグログタブで行頭から重要度を判定する）:
@@ -128,7 +130,8 @@ POSE_RIGHT_WRIST = 16
 # models フォルダ内のモデルファイル名
 FACE_MODEL = "face_landmarker.task"
 HAND_MODEL = "hand_landmarker.task"
-POSE_MODEL = "pose_landmarker_lite.task"
+POSE_MODEL_FULL = "pose_landmarker_full.task"
+POSE_MODEL_LITE = "pose_landmarker_lite.task"
 
 # Hand Landmarker の閾値（MediaPipe の既定はすべて 0.5）。
 # 一度見つけた手は手らしさを少し低めにして追い続ける（見失うと毎回手のひらの検出からやり直し、指が途切れる）。
@@ -249,6 +252,8 @@ def parse_arguments():
     parser.add_argument("--hand-every-frame", action="store_true")
     # 頭・腕・手の揺れを抑える強さ（0 = 最低 〜 4 = 最高。VRCast の「動きのなめらかさ」。高いほど動きは遅れる）
     parser.add_argument("--smoothing", type=int, default=0)
+    # 体のモデル（full = 標準、lite = 軽量。未指定は full）
+    parser.add_argument("--pose-model", choices=("full", "lite"), default="full")
     # 親プロセス（VRCast）の PID。終了したらトラッカーも終了する
     parser.add_argument("--parent-pid", type=int, default=0)
     # 統計の状態ログを出す間隔（秒、0 以下で出さない）
@@ -889,7 +894,21 @@ def load_model(name):
         return file.read()
 
 
-def create_landmarkers(use_hands):
+def resolve_pose_model(requested):
+    """指定の Pose モデル名を返す。ファイルが無ければ lite へ落とす。"""
+    wanted = POSE_MODEL_LITE if requested == "lite" else POSE_MODEL_FULL
+    path = os.path.join(base_directory(), "models", wanted)
+    if os.path.isfile(path):
+        return wanted
+    # Full が無い古い配置では lite で動かす
+    fallback = os.path.join(base_directory(), "models", POSE_MODEL_LITE)
+    if wanted != POSE_MODEL_LITE and os.path.isfile(fallback):
+        log("WARN", f"{wanted} is missing; using {POSE_MODEL_LITE}")
+        return POSE_MODEL_LITE
+    return wanted
+
+
+def create_landmarkers(use_hands, pose_model):
     """顔・体・手の推定器を動画モードで作成する（手は無効なら None）。"""
     face = vision.FaceLandmarker.create_from_options(
         vision.FaceLandmarkerOptions(
@@ -904,7 +923,7 @@ def create_landmarkers(use_hands):
     pose = vision.PoseLandmarker.create_from_options(
         vision.PoseLandmarkerOptions(
             base_options=BaseOptions(
-                model_asset_buffer=load_model(POSE_MODEL)),
+                model_asset_buffer=load_model(pose_model)),
             running_mode=vision.RunningMode.VIDEO,
             num_poses=1,
         )
@@ -1164,6 +1183,13 @@ def pose_fields(result):
     }
 
 
+def image_aspect(aspect):
+    """build_packet の縦横比（高さ/幅）を、幅/高さへ直す。"""
+    if aspect and aspect > 0.0:
+        return 1.0 / aspect
+    return 0.0
+
+
 def root_values(image, world):
     """腰の画像上の位置と、肩幅（画像上の割合と実寸）を返す。肩か腰が隠れていれば空。"""
     left_hip = image[POSE_LEFT_HIP]
@@ -1382,6 +1408,7 @@ def build_packet(results, filters, aspect, stats, now, fresh=(True, True), tips=
     packet = {"v": PROTOCOL_VERSION}
     packet.update(face_fields(face_result))
     packet.update(pose_fields(pose_result))
+    packet["imageAspect"] = image_aspect(aspect)
     packet.update(assign_hands(hand_result, pose_result, tips))
     # 手が顔にかぶっている間は頭の向きを止める（平滑化の前に置き換える）
     guard.apply(packet, face_result, hand_result, now)
@@ -1431,10 +1458,11 @@ def run(arguments):
     # 推定器を作る（モデルの読み込み時間を記録する）
     use_hands = not arguments.no_hands
     loading = time.perf_counter()
-    face, pose, hands = create_landmarkers(use_hands)
+    pose_model = resolve_pose_model(arguments.pose_model)
+    face, pose, hands = create_landmarkers(use_hands, pose_model)
     log("INFO",
         f"models loaded in {time.perf_counter() - loading:.1f} s "
-        f"(hands {'on' if use_hands else 'off'})")
+        f"(hands {'on' if use_hands else 'off'}, pose {pose_model})")
     sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     target = (arguments.ip, arguments.port)
     log("INFO", f"Tracking camera {arguments.capture} -> "

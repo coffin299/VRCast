@@ -97,6 +97,9 @@ namespace VRCast.Tracking
             // 歩き回る位置（画像上の腰 x・y、画像上の肩幅、実寸の肩幅 m。古いトラッカーは送らず null）
             public float[] root;
 
+            // 映像の縦横比（幅/高さ。古いトラッカーは送らず 0）
+            public float imageAspect;
+
             // 手: 本人の左手・右手の 21 点の world 座標（映っていなければ空）
             public float[] leftHand;
             public float[] rightHand;
@@ -164,6 +167,7 @@ namespace VRCast.Tracking
                 ReadHead(message.head, message.headVisibility, ref body);
                 ReadLegs(message.legs, message.legVisibility, ref body);
                 ReadRoot(message.root, ref body);
+                body.ImageAspect = TrackingMath.AllFinite(message.imageAspect) ? message.imageAspect : 0f;
             }
 
             // 手の左右は体のラベル（本人基準）に合わせて送られてくるため、そのまま使う
@@ -301,6 +305,7 @@ namespace VRCast.Tracking
 
             body.HasRoot = true;
             body.RootImageX = root[0];
+            body.RootImageY = root[1];
             body.RootImageWidth = root[2];
             body.RootWorldWidth = root[3];
         }
@@ -323,6 +328,11 @@ namespace VRCast.Tracking
                 Ankle = ToUnity(points, ankle),
                 Foot = ToUnity(points, foot),
                 Heel = hasHeel ? ToUnity(points, heel) : default,
+                HipVisibility = visibility[hip],
+                KneeVisibility = visibility[knee],
+                AnkleVisibility = visibility[ankle],
+                FootVisibility = visibility[foot],
+                HeelVisibility = heel >= 0 ? visibility[heel] : 0f,
             };
         }
 

@@ -158,6 +158,8 @@ namespace VRCast.UI
 
             MoreTabButton(StartLink.Tracking, Loc.T("Tracking tab", "トラッキングタブへ", "트래킹 탭으로",
                 "前往追踪标签页", "前往追蹤分頁"));
+            MoreTabButton(StartLink.FullBodyBeta, Loc.T("Full body (beta) tab", "全身（ベータ）タブへ",
+                "전신 (베타) 탭으로", "前往全身（测试）标签页", "前往全身（測試）分頁"));
             GuiControls.EndCard();
         }
 

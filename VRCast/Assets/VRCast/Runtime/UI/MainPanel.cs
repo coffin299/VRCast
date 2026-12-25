@@ -61,6 +61,7 @@ namespace VRCast.UI
             Face,
             Body,
             Tracking,
+            FullBodyBeta,
             Display,
             Graphics,
             Output,
@@ -96,6 +97,7 @@ namespace VRCast.UI
         private PerfectSyncSection _perfectSyncSection;
         private PerfectSyncEditor _perfectSyncEditor;
         private TrackingSection _trackingSection;
+        private FullBodyBetaSection _fullBodyBetaSection;
         private DisplaySection _displaySection;
         private GraphicsSection _graphicsSection;
         private OutputSection _outputSection;
@@ -170,6 +172,7 @@ namespace VRCast.UI
             _perfectSyncEditor = new PerfectSyncEditor(session, orbit, settings);
             _perfectSyncSection = new PerfectSyncSection(session, _perfectSyncEditor);
             _trackingSection = new TrackingSection(session, tracker, trackerProcess, skeleton, settings);
+            _fullBodyBetaSection = new FullBodyBetaSection(session, settings);
             _quickSettingsSection = new QuickSettingsSection(
                 session, _avatarSection, _faceSection, _trackingSection, trackerProcess, rendering, virtualCamera,
                 spout, settings, OpenLink);
@@ -253,6 +256,9 @@ namespace VRCast.UI
                     break;
                 case StartLink.Tracking:
                     _tab = Tab.Tracking;
+                    break;
+                case StartLink.FullBodyBeta:
+                    _tab = Tab.FullBodyBeta;
                     break;
                 case StartLink.Graphics:
                     _tab = Tab.Graphics;
@@ -900,6 +906,9 @@ namespace VRCast.UI
                 case Tab.Tracking:
                     _trackingSection.Draw();
                     break;
+                case Tab.FullBodyBeta:
+                    _fullBodyBetaSection.Draw();
+                    break;
                 case Tab.Display:
                     _displaySection.Draw();
                     break;
@@ -952,6 +961,8 @@ namespace VRCast.UI
                     return Loc.T("Body & pose", "体・ポーズ", "몸·포즈", "身体·姿势", "身體·姿勢");
                 case Tab.Tracking:
                     return Loc.T("Tracking", "トラッキング", "트래킹", "追踪", "追蹤");
+                case Tab.FullBodyBeta:
+                    return Loc.T("Full body (beta)", "全身（ベータ）", "전신 (베타)", "全身（测试）", "全身（測試）");
                 case Tab.Display:
                     return Loc.T("Display", "表示", "표시", "显示", "顯示");
                 case Tab.Graphics:

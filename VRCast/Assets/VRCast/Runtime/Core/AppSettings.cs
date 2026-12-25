@@ -413,6 +413,18 @@ namespace VRCast.Core
         // 全身トラッキング中に、カメラ映像上の位置で部屋を歩く（既定 OFF。OFF のあいだはその場に固定）
         public bool trackingLegsWalk;
 
+        // Pose モデル（既定 Full。Lite は軽量）
+        public PoseModel trackingPoseModel = PoseModel.Full;
+
+        // 全身トラッキング（ベータ）の腰の傾きの強さ（0〜1。既定 0.7）
+        public float trackingHipTilt = 0.7f;
+
+        // 全身トラッキング（ベータ）の腰移動の強さ（0〜1。既定 0.7）
+        public float trackingHipMove = 0.7f;
+
+        // 全身（ベータ）の新設定を一度だけ既定へそろえた印（古い設定ファイルには無いので 0）
+        public int trackingFullBodyBetaVersion;
+
         // 腕の位置をアバターの体格に合わせる（手首の位置を写して IK で届かせ、顔の近くの手は顔を基準にする。OFF なら腕の向きだけ合わせる）
         public bool trackingArmMatchAvatar = true;
 
@@ -1380,7 +1392,24 @@ namespace VRCast.Core
                 trackerMode = TrackerMode.Fluid;
             }
 
-            // 未知のなめらかさは既定（最低）へ
+            // 旧設定に無い全身（ベータ）項目は、一度だけ既定値へそろえる
+            if (trackingFullBodyBetaVersion < 1)
+            {
+                trackingPoseModel = PoseModel.Full;
+                trackingHipTilt = 0.7f;
+                trackingHipMove = 0.7f;
+                trackingFullBodyBetaVersion = 1;
+            }
+
+            // 未知の Pose モデルは標準（Full）へ
+            if (!Enum.IsDefined(typeof(PoseModel), trackingPoseModel))
+            {
+                trackingPoseModel = PoseModel.Full;
+            }
+
+            trackingHipTilt = Mathf.Clamp01(trackingHipTilt);
+            trackingHipMove = Mathf.Clamp01(trackingHipMove);
+
             if (!Enum.IsDefined(typeof(MotionSmoothing), trackingSmoothing))
             {
                 trackingSmoothing = MotionSmoothing.Lowest;

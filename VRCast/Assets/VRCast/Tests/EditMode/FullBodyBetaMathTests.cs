@@ -1,0 +1,92 @@
+using NUnit.Framework;
+using UnityEngine;
+using VRCast.Tracking;
+
+namespace VRCast.Tests
+{
+    /// <summary>
+    /// 全身トラッキング（ベータ）の純粋関数（ヒステリシス・腰・部屋位置・接地・脊柱分配）を検証する。
+    /// </summary>
+    public class FullBodyBetaMathTests
+    {
+        [Test]
+        public void VisibilityHysteresis_HoldsUntilRelease()
+        {
+            // 未検出は 0.6 以上で見え始め、見えたあとは 0.4 未満まで残る
+            Assert.That(VisibilityHysteresis.Next(false, 0.59f), Is.False);
+            Assert.That(VisibilityHysteresis.Next(false, 0.6f), Is.True);
+            Assert.That(VisibilityHysteresis.Next(true, 0.4f), Is.True);
+            Assert.That(VisibilityHysteresis.Next(true, 0.39f), Is.False);
+        }
+
+        [Test]
+        public void HipPose_YawAndRoll_FromHipLine()
+        {
+            // 水平な右向きの腰線は yaw 0、右腰が上がると roll が正
+            Assert.That(HipPose.TryGetYawRoll(new Vector3(0.3f, 0f, 0f), out float yaw, out float roll), Is.True);
+            Assert.That(yaw, Is.EqualTo(0f).Within(0.01f));
+            Assert.That(roll, Is.EqualTo(0f).Within(0.01f));
+
+            Assert.That(HipPose.TryGetYawRoll(new Vector3(0.3f, 0.1f, 0f), out _, out float tilted), Is.True);
+            Assert.That(tilted, Is.GreaterThan(10f));
+        }
+
+        [Test]
+        public void HipPose_Pitch_ForwardLeanIsPositive()
+        {
+            // 肩がアバター前方（-Z）へ出ると前傾
+            Assert.That(HipPose.TryGetPitch(new Vector3(0f, 0.4f, -0.15f), out float pitch), Is.True);
+            Assert.That(pitch, Is.GreaterThan(10f));
+        }
+
+        [Test]
+        public void RoomRoot_CenterIsNearOriginAndYFlips()
+        {
+            // 画面中央・肩幅から位置を復元し、画像 y が小さい（上）ほどカメラ y が大きい
+            Assert.That(RoomRoot.TryCameraPosition(0.5f, 0.5f, 0.2f, 0.35f, 16f / 9f, out Vector3 center), Is.True);
+            Assert.That(center.x, Is.EqualTo(0f).Within(1e-4f));
+            Assert.That(center.y, Is.EqualTo(0f).Within(1e-4f));
+
+            Assert.That(RoomRoot.TryCameraPosition(0.5f, 0.4f, 0.2f, 0.35f, 16f / 9f, out Vector3 higher), Is.True);
+            Assert.That(higher.y, Is.GreaterThan(center.y));
+
+            // 16:9 では同じ正規化量でも縦の移動は横より短い
+            Assert.That(RoomRoot.TryCameraPosition(0.6f, 0.5f, 0.2f, 0.35f, 16f / 9f, out Vector3 right), Is.True);
+            Assert.That(Mathf.Abs(right.x), Is.GreaterThan(Mathf.Abs(higher.y)));
+        }
+
+        [Test]
+        public void RoomRoot_ClampOffset_StopsBelowFloor()
+        {
+            Vector3 clamped = RoomRoot.ClampOffset(new Vector3(10f, -2f, 0f), 8f, -0.55f, 0.55f);
+            Assert.That(clamped.x, Is.EqualTo(8f).Within(1e-4f));
+            Assert.That(clamped.y, Is.EqualTo(-0.55f).Within(1e-4f));
+        }
+
+        [Test]
+        public void FootGrounding_PlantAndClamp()
+        {
+            Vector3 below = FootGrounding.ClampAboveFloor(new Vector3(0.1f, -0.2f, 0.3f), 0f);
+            Assert.That(below.y, Is.EqualTo(0f).Within(1e-5f));
+
+            Assert.That(FootGrounding.IsPlanted(false, 0.05f, 0.02f), Is.True);
+            Assert.That(FootGrounding.IsPlanted(false, 0.5f, 0.02f), Is.False);
+            Assert.That(FootGrounding.IsPlanted(true, 0.1f, 0.06f), Is.True);
+
+            Vector3 locked = FootGrounding.LockHorizontal(new Vector3(1f, 0.2f, 2f), new Vector3(0.3f, 0f, 0.4f));
+            Assert.That(locked, Is.EqualTo(new Vector3(0.3f, 0.2f, 0.4f)));
+        }
+
+        [Test]
+        public void SpineDistribute_SplitsAcrossAvailableBones()
+        {
+            // 2 本なら 1 本目は半分、2 本目で全部に届く
+            Quaternion delta = Quaternion.Euler(0f, 40f, 0f);
+            Quaternion first = SpineDistribute.Share(delta, 0, 2);
+            Quaternion second = SpineDistribute.Share(delta, 1, 2);
+            Quaternion combined = first * second;
+            Assert.That(Quaternion.Angle(combined, delta), Is.LessThan(0.1f));
+            Assert.That(SpineDistribute.Share(delta, 0, 0), Is.EqualTo(Quaternion.identity));
+        }
+    }
+}

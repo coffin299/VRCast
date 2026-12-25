@@ -51,8 +51,12 @@ namespace VRCast.Tracking
         // 映像上の腰の位置（部屋を歩き回る。古いトラッカーは false）
         public bool HasRoot;
         public float RootImageX;
+        public float RootImageY;
         public float RootImageWidth;
         public float RootWorldWidth;
+
+        // 映像の縦横比（幅/高さ。古いトラッカーは 0）
+        public float ImageAspect;
     }
 
     /// <summary>
@@ -75,5 +79,12 @@ namespace VRCast.Tracking
         public Vector3 Ankle;
         public Vector3 Foot;
         public Vector3 Heel;
+
+        // 各点の可視度（ヒステリシス用。古い判定の HasLeg とは別に持つ）
+        public float HipVisibility;
+        public float KneeVisibility;
+        public float AnkleVisibility;
+        public float FootVisibility;
+        public float HeelVisibility;
     }
 }
