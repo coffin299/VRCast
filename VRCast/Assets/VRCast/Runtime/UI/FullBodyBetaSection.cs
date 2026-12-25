@@ -1,6 +1,7 @@
 using UnityEngine;
 using VRCast.Avatars;
 using VRCast.Core;
+using VRCast.Platform;
 using VRCast.Tracking;
 
 namespace VRCast.UI
@@ -33,7 +34,7 @@ namespace VRCast.UI
         private const int UprightPromptFontSize = 30;
         private const int UprightOverlayWindowId = 0x5662;
 
-        // ベータの開発ブランチ（コントリビューター募集）
+        // ベータの開発ブランチ（コントリビューター・テスター募集）
         private const string ContributorUrl =
             "https://github.com/coffin299/VRCast/tree/feat/fullbody-tracking-beta";
 
@@ -184,19 +185,31 @@ namespace VRCast.UI
 
         private void DrawContributorCall()
         {
-            // タブ内に募集文を出し、押すと開発ブランチを開く
+            // タブ内に募集文を出し、GitHub と公式 Discord を開く
             GuiControls.Hint(Loc.T(
-                "Looking for contributors\n(" + ContributorUrl + ")",
-                "コントリビューターを募集しています\n(" + ContributorUrl + ")",
-                "기여자를 모집합니다\n(" + ContributorUrl + ")",
-                "正在招募贡献者\n(" + ContributorUrl + ")",
-                "正在招募貢獻者\n(" + ContributorUrl + ")"));
+                "Looking for contributors and testers\n(" + ContributorUrl + ")",
+                "コントリビューター・テスターを募集しています\n(" + ContributorUrl + ")",
+                "기여자와 테스터를 모집합니다\n(" + ContributorUrl + ")",
+                "正在招募贡献者和测试者\n(" + ContributorUrl + ")",
+                "正在招募貢獻者和測試者\n(" + ContributorUrl + ")"));
+            GUILayout.BeginHorizontal();
             if (GUILayout.Button(
                     Loc.T("Open GitHub", "GitHubを開く", "GitHub 열기", "打开 GitHub", "開啟 GitHub"),
                     GuiControls.Shrinkable))
             {
+                // 開発ブランチを開く
                 Application.OpenURL(ContributorUrl);
             }
+
+            if (GUILayout.Button(
+                    Loc.T("Open Discord", "Discordを開く", "Discord 열기", "打开 Discord", "開啟 Discord"),
+                    GuiControls.Shrinkable))
+            {
+                // テスターの連絡先として公式 Discord を開く
+                Application.OpenURL(DiscordWidget.InviteUrl);
+            }
+
+            GUILayout.EndHorizontal();
 
             // 募集文とボタンをひとまとまりにし、線はボタンの下へ移す
             GuiControls.EndHintGroup();
