@@ -163,6 +163,8 @@ namespace VRCast.Tracking
             hasFace = message.face && TryReadFace(message, out face);
             if (message.pose)
             {
+                // 体の推定があった印。各関節の認識は可視度で別に見る
+                body.HasPose = true;
                 ReadArms(message.arms, message.visibility, ref body);
                 ReadHead(message.head, message.headVisibility, ref body);
                 ReadLegs(message.legs, message.legVisibility, ref body);
@@ -247,6 +249,8 @@ namespace VRCast.Tracking
                 HasArm = visibility[shoulder] >= MinVisibility && visibility[elbow] >= MinVisibility
                     && visibility[wrist] >= MinVisibility,
                 HasShoulder = visibility[shoulder] >= MinVisibility,
+                HasElbow = visibility[elbow] >= MinVisibility,
+                HasWrist = visibility[wrist] >= MinVisibility,
                 Shoulder = ToUnity(points, shoulder),
                 Elbow = ToUnity(points, elbow),
                 Wrist = ToUnity(points, wrist),

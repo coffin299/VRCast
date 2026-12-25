@@ -131,6 +131,25 @@ namespace VRCast.UI
             if (_tiltCalibration.Tick(_tracker, _body, _settings, Time.unscaledDeltaTime))
             {
                 AppBootstrap.Save();
+                RecalibrateAfterTilt();
+            }
+        }
+
+        private void RecalibrateAfterTilt()
+        {
+            // 傾き補正のあと、今の直立を正面にし直す（全身の腰・部屋位置も取り直す）
+            _avatar.Refresh();
+            FaceTrackingDriver face = _avatar.Get<FaceTrackingDriver>();
+            if (face != null)
+            {
+                face.Calibrate();
+                return;
+            }
+
+            LegTrackingDriver legs = _avatar.Get<LegTrackingDriver>();
+            if (legs != null)
+            {
+                legs.Calibrate();
             }
         }
 

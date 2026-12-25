@@ -62,6 +62,11 @@ namespace VRCast.Tracking
         private float _bodyTime = float.NegativeInfinity;
         private int _bodySequence;
 
+        // 体の推定があった最後のフレームと時刻（一瞬消えても上半身を止めない）
+        private BodyTrackingFrame _heldPose;
+        private float _heldPoseTime = float.NegativeInfinity;
+        private bool _hasHeldPose;
+
         // 最新の全身の姿勢（VMC のみ）と受信時刻
         private readonly HumanoidPoseFrame _latestPose = new HumanoidPoseFrame();
         private float _poseTime = float.NegativeInfinity;
@@ -392,6 +397,22 @@ namespace VRCast.Tracking
                 _statFaces++;
             }
 
+            // 体が一瞬消えても、直前の上半身と腰を短時間残す（手は新しい値のまま）
+            if (body.HasPose)
+            {
+                _heldPose = body;
+                _heldPoseTime = now;
+                _hasHeldPose = true;
+            }
+            else if (_hasHeldPose && now - _heldPoseTime <= BodyPoseHold.Seconds)
+            {
+                body = BodyPoseHold.KeepPose(_heldPose, body);
+            }
+            else
+            {
+                _hasHeldPose = false;
+            }
+
             body.Sequence = ++_bodySequence;
             _latestBody = body;
             _bodyTime = now;
@@ -622,6 +643,8 @@ namespace VRCast.Tracking
             _faceTime = float.NegativeInfinity;
             _bodyTime = float.NegativeInfinity;
             _poseTime = float.NegativeInfinity;
+            _hasHeldPose = false;
+            _heldPoseTime = float.NegativeInfinity;
             Status = status;
 
             // 診断の状態も始め直す（次に開いたときの最初のパケットを記録するため）

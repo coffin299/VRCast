@@ -13,6 +13,11 @@ Newest first. Each version is written in Japanese, then English.
 - 体の推定モデルを標準(Full)と軽量(Lite)から選べるようにした(既定は標準)
 - 全身トラッキング(ベータ)が ON のあいだは、競合する体の動きと肩による上半身の操作を使えなくした
 - 全身トラッキング(ベータ)で、足が映っていなくても部屋を歩き回れるようにし、そのあいだは足が歩くように動かした
+- 全身トラッキング(ベータ)タブに生データ(骨格表示)と、体の各部位が認識できているかの表示を追加
+- 足や腰が映っていなくても上半身のトラッキングが止まらないようにした
+- 腰が見えているときは腰を原点にし、腰が無いときは肩と胸を原点にして上半身と移動を続けるようにした
+- 全身トラッキング(ベータ)タブに「カメラの傾きを合わせる」と、5 秒後に今の直立を正面にするキャリブレーションを追加
+- 全身トラッキング(ベータ)タブにコントリビューター募集の案内を追加
 
 [English]
 - Moved MediaPipe full-body tracking from the Tracking tab to the Full body (beta) tab
@@ -21,6 +26,11 @@ Newest first. Each version is written in Japanese, then English.
 - Added a choice of Full (default) or Lite body model
 - While Full body (beta) is on, conflicting body motions and shoulder-based upper-body controls are unavailable
 - Full body (beta) can walk around the room even when the feet are not visible, and the feet step as if walking
+- Added raw skeleton view and a recognized/not display for each body part on the Full body tracking (beta) tab
+- Upper-body tracking no longer stops when the feet or hips are out of frame
+- Uses the hips as the origin when they are visible, and the shoulders and chest when the hips are not, so the upper body and movement continue
+- Added Align camera tilt and an upright calibration that records 5 seconds after you press, on the Full body tracking (beta) tab
+- Added a contributor call on the Full body tracking (beta) tab
 
 ■ 4.6.6 (2026-12-18)
 

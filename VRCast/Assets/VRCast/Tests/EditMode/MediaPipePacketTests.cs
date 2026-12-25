@@ -228,6 +228,9 @@ namespace VRCast.Tests
             // 手首が隠れていても肩は使えること
             Assert.That(body.Left.HasShoulder, Is.True);
             Assert.That(body.Right.HasShoulder, Is.True);
+            Assert.That(body.HasPose, Is.True);
+            Assert.That(body.Left.HasElbow, Is.True);
+            Assert.That(body.Left.HasWrist, Is.True);
         }
 
         [Test]

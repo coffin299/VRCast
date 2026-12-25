@@ -286,7 +286,8 @@ namespace VRCast.Tracking
                 angles.x = 0f;
             }
 
-            bool used = _settings.trackingTorso && _settings.trackingHands;
+            bool used = (_settings.trackingTorso && _settings.trackingHands)
+                || LegTrackingDriver.BlocksOtherMotion(_settings);
             Color color = used ? TorsoColor : LowVisibilityColor;
             Quaternion chest = _rotation * TorsoPose.ToRotation(angles);
             Vector3 center = Vector3.Lerp(_origin, neck, ChestHeight);

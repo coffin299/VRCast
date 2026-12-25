@@ -71,6 +71,8 @@ namespace VRCast.Tracking
         // 正面（キャリブレーション）の腰の向きと、使い始めの腰の回転。毎フレームここから足す（積み増しにしない）
         private bool _hipCalibrated;
         private bool _pitchCalibrated;
+        private bool _shoulderCalibrated;
+        private Vector2 _shoulderNeutral;
         private float _hipNeutralYaw;
         private float _hipNeutralRoll;
         private float _hipNeutralPitch;
@@ -83,6 +85,9 @@ namespace VRCast.Tracking
 
         // 部屋移動。最初に映った場所が開始位置
         private bool _walkCalibrated;
+        private bool _rootMissing;
+        private Vector3 _lastRootCamera;
+        private bool _hasLastRootCamera;
         private bool _hipMoved;
         private bool _hipPositionTaken;
         private Vector3 _walkNeutral;
@@ -146,7 +151,9 @@ namespace VRCast.Tracking
         {
             _hipCalibrated = false;
             _pitchCalibrated = false;
+            _shoulderCalibrated = false;
             _walkCalibrated = false;
+            _rootMissing = false;
             _floorTaken = false;
             if (_engaged)
             {
@@ -779,9 +786,11 @@ namespace VRCast.Tracking
             if (!canMove)
             {
                 // 受信が止まったら歩き位置を戻す。root が一瞬欠けただけなら直前の位置を残す
+                _rootMissing = true;
                 if (!received)
                 {
                     _walkOffset = Vector3.zero;
+                    _hasLastRootCamera = false;
                     if (_hipMoved)
                     {
                         _hips.localPosition = _hipRestPosition;
@@ -792,12 +801,17 @@ namespace VRCast.Tracking
                 return;
             }
 
-            // 最初に映った場所を開始位置にする（顔の向きのリセットで取り直す）
-            if (!_walkCalibrated)
+            // 腰が見えたら腰、見えなければ肩と胸が原点。原点が切り替わった・大きく飛んだときは開始位置を取り直す
+            bool jumped = _hasLastRootCamera && Vector3.Distance(camera, _lastRootCamera) > 0.45f;
+            if (!_walkCalibrated || _rootMissing || jumped)
             {
                 _walkNeutral = camera;
                 _walkCalibrated = true;
             }
+
+            _rootMissing = false;
+            _lastRootCamera = camera;
+            _hasLastRootCamera = true;
 
             // 体を横に向けると肩幅が縮んで見える。その分は奥へ下がったことにしない
             float foreshorten = Mathf.Max(Mathf.Abs(Mathf.Cos(_hipYawDegrees * Mathf.Deg2Rad)), MinForeshorten);
@@ -861,20 +875,40 @@ namespace VRCast.Tracking
         {
             RestoreSpine();
             int count = SpineDistribute.Count(_spine, _chest, _upperChest);
-            if (count <= 0 || _hipWeight <= 0f)
+            if (count <= 0)
             {
                 return;
             }
 
+            // 両肩が無ければ上半身の向きは求めない（足が無くても肩があれば続ける）
             if (!received || !TorsoPose.TryGetAngles(frame, mirror, _settings.TrackingTiltCorrection, out Vector2 shoulder))
             {
                 return;
             }
 
-            // 腰の向きと肩の向きの差を脊柱へ分ける
-            Quaternion hip = HipPose.ToRotation(_hipYawDegrees, _hipRollDegrees, _hipPitchDegrees, 1f);
-            Quaternion chest = TorsoPose.ToRotation(shoulder) * Quaternion.Euler(_hipPitchDegrees, 0f, 0f);
-            Quaternion delta = chest * Quaternion.Inverse(hip);
+            Quaternion delta;
+            if (_hipWeight > 0f)
+            {
+                // 腰が見えていれば、腰を基準にした肩との差を脊柱へ分ける
+                Quaternion hip = HipPose.ToRotation(_hipYawDegrees, _hipRollDegrees, _hipPitchDegrees, 1f);
+                Quaternion chest = TorsoPose.ToRotation(shoulder) * Quaternion.Euler(_hipPitchDegrees, 0f, 0f);
+                delta = chest * Quaternion.Inverse(hip);
+            }
+            else
+            {
+                // 腰が無くても、最初に映った肩の向きを正面にして上半身を追う
+                if (!_shoulderCalibrated)
+                {
+                    _shoulderNeutral = shoulder;
+                    _shoulderCalibrated = true;
+                }
+
+                var relative = new Vector2(
+                    Mathf.DeltaAngle(_shoulderNeutral.x, shoulder.x),
+                    Mathf.DeltaAngle(_shoulderNeutral.y, shoulder.y));
+                delta = TorsoPose.ToRotation(relative);
+            }
+
             ApplySpineShare(_spine, delta, 0, count);
             ApplySpineShare(_chest, delta, _spine != null ? 1 : 0, count);
             int upperIndex = (_spine != null ? 1 : 0) + (_chest != null ? 1 : 0);

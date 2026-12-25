@@ -102,5 +102,37 @@ namespace VRCast.Tests
             Assert.That(WalkCycle.Advance(0f, 0.6f, 0.6f), Is.EqualTo(0f).Within(1e-4f));
             Assert.That(WalkCycle.Advance(0.1f, 0.15f, 0.6f), Is.EqualTo(0.35f).Within(1e-4f));
         }
+
+        [Test]
+        public void BodyPoseHold_KeepsUpperBodyAndUsesNewHands()
+        {
+            // 直前の肩と腰を残し、手だけ新しいフレームを使う
+            var held = new BodyTrackingFrame
+            {
+                HasPose = true,
+                Left = new ArmTrackingData
+                {
+                    HasArm = true,
+                    HasShoulder = true,
+                    HasElbow = true,
+                    HasWrist = true,
+                    Shoulder = new Vector3(0.1f, 0.2f, 0.3f),
+                },
+                HasRoot = true,
+                RootImageX = 0.4f,
+            };
+            var latest = new BodyTrackingFrame
+            {
+                Left = new ArmTrackingData { Hand = new Vector3[1] },
+            };
+
+            BodyTrackingFrame kept = BodyPoseHold.KeepPose(held, latest);
+            Assert.That(kept.HasPose, Is.True);
+            Assert.That(kept.Left.HasShoulder, Is.True);
+            Assert.That(kept.Left.Shoulder, Is.EqualTo(new Vector3(0.1f, 0.2f, 0.3f)));
+            Assert.That(kept.HasRoot, Is.True);
+            Assert.That(kept.RootImageX, Is.EqualTo(0.4f).Within(1e-5f));
+            Assert.That(kept.Left.HasHand, Is.True);
+        }
     }
 }

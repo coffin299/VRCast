@@ -21,7 +21,7 @@ VRCast から同じ手順で起動・カメラ一覧取得ができる。
     headVisibility head の各点の可視度
     legs        左腰・右腰・左膝・右膝・左足首・右足首・左足先・右足先・左かかと・右かかとの world 座標（m）
     legVisibility legs の各点の可視度
-    root        腰の画像上の位置と肩幅（x, y, 画像上の肩幅, 実寸の肩幅 m。無ければ空）
+    root        腰（腰が無ければ肩と胸）の画像上の位置と肩幅（x, y, 画像上の肩幅, 実寸の肩幅 m。無ければ空）
     imageAspect 映像の幅 / 高さ（部屋移動の上下スケール用）
     leftHand    左手 21 点の world 座標（映っていなければ空）
     rightHand   右手 21 点の world 座標（映っていなければ空）
@@ -90,6 +90,9 @@ from mediapipe.tasks.python import vision  # noqa: E402
 
 # VRCast 側（MediaPipePacket.ProtocolVersion）と一致させるプロトコル番号
 PROTOCOL_VERSION = 1
+
+# 体の推定が一瞬消えても、直前の上半身を送り続ける秒数
+POSE_HOLD_SECONDS = 0.4
 
 # 送信する BlendShape の並び（VRCast 側 ArKitFace.BlendShapeNames と一致させる）。
 # tongueOut は MediaPipe に無く常に 0（iPhone / VMC 向けの枠だけ末尾に置く）
@@ -549,6 +552,10 @@ class Smoother:
         # 体・手を推定しなかったフレームで送り直す、前回の平滑化済みの値（無ければ None）
         self._last_arms = None
         self._last_hands = {"leftHand": None, "rightHand": None}
+        # 体が一瞬消えたときに送り直す、平滑化後の体フィールドと、その時刻
+        self._held_pose = None
+        self._held_pose_time = 0.0
+        self._holding_pose = False
 
     def apply(self, packet, now, pose_fresh=True, hands_fresh=True):
         """送信フィールド（dict）を平滑化して書き換える。
@@ -557,6 +564,8 @@ class Smoother:
         前回の平滑化済みの値を送る（同じ値を新しい時刻で入れ直すと速度が 0 に見え、動き出しが遅れる）。
         """
         self._smooth_head(packet, now)
+        # 体が一瞬消えても、直前の上半身と腰を短時間残して顔だけにしない
+        pose_fresh = self._hold_pose(packet, now, pose_fresh)
         self._smooth_arms(packet, now, pose_fresh)
         for key, smoother in self._hands.items():
             # 映っていない手はフィルターを初期化する
@@ -623,6 +632,36 @@ class Smoother:
                 last["legVisibility"] = []
             self._last_arms = last
         packet.update(self._last_arms)
+        # 次に一瞬消えたとき用に、平滑化後の体を覚える
+        if packet["pose"] and not self._holding_pose:
+            self._held_pose = {
+                "pose": True,
+                "arms": packet["arms"],
+                "visibility": packet["visibility"],
+                "head": packet.get("head", []),
+                "headVisibility": packet.get("headVisibility", []),
+                "legs": packet.get("legs", []),
+                "legVisibility": packet.get("legVisibility", []),
+                "root": packet.get("root", []),
+            }
+            self._held_pose_time = now
+
+    def _hold_pose(self, packet, now, pose_fresh):
+        """体が消えた直後は直前の体を戻し、平滑化をやり直さない。"""
+        if packet["pose"]:
+            # 今フレームで取れた体は保持扱いにしない
+            self._holding_pose = False
+            return pose_fresh
+        # 保持時間内なら前回の平滑化済みの体を使う
+        if (self._held_pose is not None
+                and now - self._held_pose_time <= POSE_HOLD_SECONDS):
+            packet.update(self._held_pose)
+            self._holding_pose = True
+            return False
+        # 保持が切れたら次の検出まで体なし
+        self._held_pose = None
+        self._holding_pose = False
+        return pose_fresh
 
 
 def landmark_box(landmarks):
@@ -926,6 +965,10 @@ def create_landmarkers(use_hands, pose_model):
                 model_asset_buffer=load_model(pose_model)),
             running_mode=vision.RunningMode.VIDEO,
             num_poses=1,
+            # 足が画面外でも上半身を拾いやすくする（既定 0.5 より少し緩める）
+            min_pose_detection_confidence=0.3,
+            min_pose_presence_confidence=0.3,
+            min_tracking_confidence=0.3,
         )
     )
     # 手を使わない場合はモデルを読み込まない
@@ -1190,24 +1233,55 @@ def image_aspect(aspect):
     return 0.0
 
 
+def chest_from_shoulders(left_shoulder, right_shoulder):
+    """両肩の中点から、肩幅の一部だけ胴の下側へずらした胸の位置を返す。"""
+    shoulder_x = (left_shoulder.x + right_shoulder.x) * 0.5
+    shoulder_y = (left_shoulder.y + right_shoulder.y) * 0.5
+    # 肩の線に垂直で、画像の下（胸側）を向く方向
+    along_x = right_shoulder.x - left_shoulder.x
+    along_y = right_shoulder.y - left_shoulder.y
+    down_x = -along_y
+    down_y = along_x
+    if down_y < 0.0:
+        down_x = -down_x
+        down_y = -down_y
+    length = (down_x ** 2 + down_y ** 2) ** 0.5
+    if length < 1e-6:
+        return shoulder_x, shoulder_y
+    # 胸は肩の少し下。肩幅を尺度にする
+    scale = 0.35 * length
+    return (shoulder_x + down_x / length * scale,
+            shoulder_y + down_y / length * scale)
+
+
 def root_values(image, world):
-    """腰の画像上の位置と、肩幅（画像上の割合と実寸）を返す。肩か腰が隠れていれば空。"""
+    """部屋位置の原点と肩幅を返す。腰が見えれば腰、無ければ肩と胸を原点にする。"""
     left_hip = image[POSE_LEFT_HIP]
     right_hip = image[POSE_RIGHT_HIP]
     left_shoulder = image[POSE_LEFT_SHOULDER]
     right_shoulder = image[POSE_RIGHT_SHOULDER]
-    if min(left_hip.visibility, right_hip.visibility,
-           left_shoulder.visibility, right_shoulder.visibility) < 0.5:
+    # 肩が無いと肩幅も奥行きも出せない
+    if min(left_shoulder.visibility, right_shoulder.visibility) < 0.5:
         return []
-    hip_x = (left_hip.x + right_hip.x) * 0.5
-    hip_y = (left_hip.y + right_hip.y) * 0.5
+    # 腰が見えていれば腰を原点にする
+    hips_visible = min(left_hip.visibility, right_hip.visibility) >= 0.5
+    if hips_visible:
+        origin_x = (left_hip.x + right_hip.x) * 0.5
+        origin_y = (left_hip.y + right_hip.y) * 0.5
+    else:
+        # 腰が無いときは肩の中点と胸の中間を上半身の基準にする
+        shoulder_x = (left_shoulder.x + right_shoulder.x) * 0.5
+        shoulder_y = (left_shoulder.y + right_shoulder.y) * 0.5
+        chest_x, chest_y = chest_from_shoulders(left_shoulder, right_shoulder)
+        origin_x = (shoulder_x + chest_x) * 0.5
+        origin_y = (shoulder_y + chest_y) * 0.5
     image_width = abs(right_shoulder.x - left_shoulder.x)
     left_world = world[POSE_LEFT_SHOULDER]
     right_world = world[POSE_RIGHT_SHOULDER]
     world_width = ((right_world.x - left_world.x) ** 2
                    + (right_world.y - left_world.y) ** 2
                    + (right_world.z - left_world.z) ** 2) ** 0.5
-    return rounded((hip_x, hip_y, image_width, world_width))
+    return rounded((origin_x, origin_y, image_width, world_width))
 
 
 def distance(a, b):

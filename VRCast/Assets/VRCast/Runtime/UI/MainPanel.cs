@@ -172,7 +172,8 @@ namespace VRCast.UI
             _perfectSyncEditor = new PerfectSyncEditor(session, orbit, settings);
             _perfectSyncSection = new PerfectSyncSection(session, _perfectSyncEditor);
             _trackingSection = new TrackingSection(session, tracker, trackerProcess, skeleton, settings);
-            _fullBodyBetaSection = new FullBodyBetaSection(session, settings);
+            _fullBodyBetaSection = new FullBodyBetaSection(
+                session, tracker, skeleton, _trackingSection.TiltCalibration, settings);
             _quickSettingsSection = new QuickSettingsSection(
                 session, _avatarSection, _faceSection, _trackingSection, trackerProcess, rendering, virtualCamera,
                 spout, settings, OpenLink);
@@ -339,6 +340,7 @@ namespace VRCast.UI
 
             // 表情のキャリブレーションの記録を進める（タブを切り替えても続ける）
             _trackingSection.Update();
+            _fullBodyBetaSection.Update();
 
             // モード選択中はパネルを隠さない。配信中だけ、隠すと背景も透過する
             if (Input.GetKeyDown(ToggleKey) && !HotkeyPoller.Suspended && _launch != LaunchMode.Choose)
@@ -612,6 +614,7 @@ namespace VRCast.UI
                 // 表情・傾きのキャリブレーション中は、案内を画面の上中央に大きく出す
                 ExpressionCalibrationControls.DrawOverlay(_trackingSection.CalibrationRecorder, Screen.width / scale);
                 TrackingSection.DrawTiltOverlay(_trackingSection.TiltCalibration, Screen.width / scale);
+                FullBodyBetaSection.DrawUprightOverlay(_fullBodyBetaSection, Screen.width / scale);
             }
 
             GUI.backgroundColor = previousBackground;
