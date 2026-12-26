@@ -13,6 +13,12 @@ namespace VRCast.Tracking
 
         // 肩が映っていて位置を使えるなら true（両肩がそろえば上半身の向きに使う。肘・手首が隠れていてもよい）
         public bool HasShoulder;
+
+        // 肘が映っているなら true（部位の認識表示用）
+        public bool HasElbow;
+
+        // 手首が映っているなら true（部位の認識表示用）
+        public bool HasWrist;
         public Vector3 Shoulder;
         public Vector3 Elbow;
         public Vector3 Wrist;
@@ -37,6 +43,9 @@ namespace VRCast.Tracking
         public ArmTrackingData Left;
         public ArmTrackingData Right;
 
+        // 体の推定がこのフレームにあったなら true（一瞬消えたあとの保持中も true）
+        public bool HasPose;
+
         // 脚（腰・膝・足首・足先・かかと。古いトラッカーは HasLeg が false。かかとの無い送信は HasHeel が false）
         public LegTrackingData LeftLeg;
         public LegTrackingData RightLeg;
@@ -51,8 +60,15 @@ namespace VRCast.Tracking
         // 映像上の腰の位置（部屋を歩き回る。古いトラッカーは false）
         public bool HasRoot;
         public float RootImageX;
+        public float RootImageY;
         public float RootImageWidth;
         public float RootWorldWidth;
+
+        // 部屋位置の原点が腰なら true。肩と胸なら false（古いトラッカーは腰だけなので true）
+        public bool RootFromHips;
+
+        // 映像の縦横比（幅/高さ。古いトラッカーは 0）
+        public float ImageAspect;
     }
 
     /// <summary>
@@ -75,5 +91,12 @@ namespace VRCast.Tracking
         public Vector3 Ankle;
         public Vector3 Foot;
         public Vector3 Heel;
+
+        // 各点の可視度（ヒステリシス用。古い判定の HasLeg とは別に持つ）
+        public float HipVisibility;
+        public float KneeVisibility;
+        public float AnkleVisibility;
+        public float FootVisibility;
+        public float HeelVisibility;
     }
 }

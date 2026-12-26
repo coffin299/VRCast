@@ -112,6 +112,10 @@ namespace VRCast.App
             _skeleton = gameObject.AddComponent<TrackingSkeletonView>();
             _skeleton.Initialize(mainCamera, _tracker, _tracker, _settings);
 
+            // 全身トラッキング(ベータ)の姿勢を VRChat へ OSC で送る
+            var vrchatOsc = gameObject.AddComponent<VrchatOscSender>();
+            vrchatOsc.Initialize(_tracker, _tracker, _settings);
+
             // 同梱トラッカー（MediaPipe / OpenSeeFace）の起動・停止（任意。外部で起動したものも受信できる）
             var trackerProcess = gameObject.AddComponent<TrackerProcess>();
             trackerProcess.Initialize(_settings);
@@ -131,7 +135,7 @@ namespace VRCast.App
             _initialAvatarPath = ResolveInitialAvatarPath();
             gameObject.AddComponent<MainPanel>().Initialize(
                 _session, _orbit, _rendering, _microphone, _tracker, trackerProcess, _skeleton, virtualCamera, spout,
-                fileDrop, updates, remote, _settings, _initialAvatarPath);
+                fileDrop, updates, remote, vrchatOsc, _settings, _initialAvatarPath);
         }
 
         private void LateUpdate()

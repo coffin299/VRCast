@@ -41,6 +41,9 @@ namespace VRCast.Tracking
         public const int LeftHip = 0;
         public const int RightHip = 1;
         public const int RootValueCount = 4;
+
+        // 新しいトラッカーが末尾に足す原点の種類（1 = 腰、0 = 肩と胸）
+        public const int RootValueCountWithOrigin = 5;
         public const int LeftKnee = 2;
         public const int RightKnee = 3;
         public const int LeftAnkle = 4;
@@ -94,8 +97,11 @@ namespace VRCast.Tracking
             public float[] legs;
             public float[] legVisibility;
 
-            // 歩き回る位置（画像上の腰 x・y、画像上の肩幅、実寸の肩幅 m。古いトラッカーは送らず null）
+            // 歩き回る位置（画像上の原点 x・y、画像上の肩幅、実寸の肩幅 m。新しいトラッカーは末尾に腰原点なら 1。古いトラッカーは送らず null）
             public float[] root;
+
+            // 映像の縦横比（幅/高さ。古いトラッカーは送らず 0）
+            public float imageAspect;
 
             // 手: 本人の左手・右手の 21 点の world 座標（映っていなければ空）
             public float[] leftHand;
@@ -160,10 +166,13 @@ namespace VRCast.Tracking
             hasFace = message.face && TryReadFace(message, out face);
             if (message.pose)
             {
+                // 体の推定があった印。各関節の認識は可視度で別に見る
+                body.HasPose = true;
                 ReadArms(message.arms, message.visibility, ref body);
                 ReadHead(message.head, message.headVisibility, ref body);
                 ReadLegs(message.legs, message.legVisibility, ref body);
                 ReadRoot(message.root, ref body);
+                body.ImageAspect = TrackingMath.AllFinite(message.imageAspect) ? message.imageAspect : 0f;
             }
 
             // 手の左右は体のラベル（本人基準）に合わせて送られてくるため、そのまま使う
@@ -243,6 +252,8 @@ namespace VRCast.Tracking
                 HasArm = visibility[shoulder] >= MinVisibility && visibility[elbow] >= MinVisibility
                     && visibility[wrist] >= MinVisibility,
                 HasShoulder = visibility[shoulder] >= MinVisibility,
+                HasElbow = visibility[elbow] >= MinVisibility,
+                HasWrist = visibility[wrist] >= MinVisibility,
                 Shoulder = ToUnity(points, shoulder),
                 Elbow = ToUnity(points, elbow),
                 Wrist = ToUnity(points, wrist),
@@ -294,15 +305,20 @@ namespace VRCast.Tracking
         private static void ReadRoot(float[] root, ref BodyTrackingFrame body)
         {
             // 要素数の不一致・非有限値・肩幅が潰れているときは位置なし（古いトラッカーは null）
-            if (root == null || root.Length != RootValueCount || !TrackingMath.AllFinite(root) || root[2] < 0.02f)
+            bool withOrigin = root != null && root.Length == RootValueCountWithOrigin;
+            if (root == null || (root.Length != RootValueCount && !withOrigin)
+                || !TrackingMath.AllFinite(root) || root[2] < 0.02f)
             {
                 return;
             }
 
             body.HasRoot = true;
             body.RootImageX = root[0];
+            body.RootImageY = root[1];
             body.RootImageWidth = root[2];
             body.RootWorldWidth = root[3];
+            // 4 要素の古い送信は腰が見えているときだけ届くので、腰原点とみなす
+            body.RootFromHips = !withOrigin || root[4] >= 0.5f;
         }
 
         private static LegTrackingData ReadLeg(
@@ -323,6 +339,11 @@ namespace VRCast.Tracking
                 Ankle = ToUnity(points, ankle),
                 Foot = ToUnity(points, foot),
                 Heel = hasHeel ? ToUnity(points, heel) : default,
+                HipVisibility = visibility[hip],
+                KneeVisibility = visibility[knee],
+                AnkleVisibility = visibility[ankle],
+                FootVisibility = visibility[foot],
+                HeelVisibility = heel >= 0 ? visibility[heel] : 0f,
             };
         }
 

@@ -21,7 +21,8 @@ VRCast から同じ手順で起動・カメラ一覧取得ができる。
     headVisibility head の各点の可視度
     legs        左腰・右腰・左膝・右膝・左足首・右足首・左足先・右足先・左かかと・右かかとの world 座標（m）
     legVisibility legs の各点の可視度
-    root        腰の画像上の位置と肩幅（x, y, 画像上の肩幅, 実寸の肩幅 m。無ければ空）
+    root        腰（腰が無ければ肩と胸）の画像上の位置と肩幅（x, y, 画像上の肩幅, 実寸の肩幅 m, 腰原点なら 1。無ければ空）
+    imageAspect 映像の幅 / 高さ（部屋移動の上下スケール用）
     leftHand    左手 21 点の world 座標（映っていなければ空）
     rightHand   右手 21 点の world 座標（映っていなければ空）
     handTips    指先が画面内か（[左手, 右手] の 1/0。5 本の先がすべて内側なら 1）
@@ -42,6 +43,7 @@ VRCast から同じ手順で起動・カメラ一覧取得ができる。
     --hand-search-every  手が映っていない間、手を探すのを体の推定 N 回に 1 回にする
                          （手が 2 本そろわない間は毎回手のひらの検出からやり直すため重い）
     --hand-every-frame   手が映っている間は、体を間引いたフレームでも手を推定する（指の動きを細かく送る）
+    --pose-model         体のモデル。full（既定）または lite（軽量）
 カメラの読み取りは別スレッドで続け、推定は常に最新のフレームで行う（カメラ待ちで推定を止めない）。
 
 状態ログ（VRCast のデバッグログタブで行頭から重要度を判定する）:
@@ -89,6 +91,9 @@ from mediapipe.tasks.python import vision  # noqa: E402
 # VRCast 側（MediaPipePacket.ProtocolVersion）と一致させるプロトコル番号
 PROTOCOL_VERSION = 1
 
+# 体の推定が一瞬消えても、直前の上半身を送り続ける秒数
+POSE_HOLD_SECONDS = 0.4
+
 # 送信する BlendShape の並び（VRCast 側 ArKitFace.BlendShapeNames と一致させる）。
 # tongueOut は MediaPipe に無く常に 0（iPhone / VMC 向けの枠だけ末尾に置く）
 BLENDSHAPE_NAMES = (
@@ -128,7 +133,8 @@ POSE_RIGHT_WRIST = 16
 # models フォルダ内のモデルファイル名
 FACE_MODEL = "face_landmarker.task"
 HAND_MODEL = "hand_landmarker.task"
-POSE_MODEL = "pose_landmarker_lite.task"
+POSE_MODEL_FULL = "pose_landmarker_full.task"
+POSE_MODEL_LITE = "pose_landmarker_lite.task"
 
 # Hand Landmarker の閾値（MediaPipe の既定はすべて 0.5）。
 # 一度見つけた手は手らしさを少し低めにして追い続ける（見失うと毎回手のひらの検出からやり直し、指が途切れる）。
@@ -249,6 +255,8 @@ def parse_arguments():
     parser.add_argument("--hand-every-frame", action="store_true")
     # 頭・腕・手の揺れを抑える強さ（0 = 最低 〜 4 = 最高。VRCast の「動きのなめらかさ」。高いほど動きは遅れる）
     parser.add_argument("--smoothing", type=int, default=0)
+    # 体のモデル（full = 標準、lite = 軽量。未指定は full）
+    parser.add_argument("--pose-model", choices=("full", "lite"), default="full")
     # 親プロセス（VRCast）の PID。終了したらトラッカーも終了する
     parser.add_argument("--parent-pid", type=int, default=0)
     # 統計の状態ログを出す間隔（秒、0 以下で出さない）
@@ -544,6 +552,10 @@ class Smoother:
         # 体・手を推定しなかったフレームで送り直す、前回の平滑化済みの値（無ければ None）
         self._last_arms = None
         self._last_hands = {"leftHand": None, "rightHand": None}
+        # 体が一瞬消えたときに送り直す、平滑化後の体フィールドと、その時刻
+        self._held_pose = None
+        self._held_pose_time = 0.0
+        self._holding_pose = False
 
     def apply(self, packet, now, pose_fresh=True, hands_fresh=True):
         """送信フィールド（dict）を平滑化して書き換える。
@@ -552,6 +564,8 @@ class Smoother:
         前回の平滑化済みの値を送る（同じ値を新しい時刻で入れ直すと速度が 0 に見え、動き出しが遅れる）。
         """
         self._smooth_head(packet, now)
+        # 体が一瞬消えても、直前の上半身と腰を短時間残して顔だけにしない
+        pose_fresh = self._hold_pose(packet, now, pose_fresh)
         self._smooth_arms(packet, now, pose_fresh)
         for key, smoother in self._hands.items():
             # 映っていない手はフィルターを初期化する
@@ -618,6 +632,36 @@ class Smoother:
                 last["legVisibility"] = []
             self._last_arms = last
         packet.update(self._last_arms)
+        # 次に一瞬消えたとき用に、平滑化後の体を覚える
+        if packet["pose"] and not self._holding_pose:
+            self._held_pose = {
+                "pose": True,
+                "arms": packet["arms"],
+                "visibility": packet["visibility"],
+                "head": packet.get("head", []),
+                "headVisibility": packet.get("headVisibility", []),
+                "legs": packet.get("legs", []),
+                "legVisibility": packet.get("legVisibility", []),
+                "root": packet.get("root", []),
+            }
+            self._held_pose_time = now
+
+    def _hold_pose(self, packet, now, pose_fresh):
+        """体が消えた直後は直前の体を戻し、平滑化をやり直さない。"""
+        if packet["pose"]:
+            # 今フレームで取れた体は保持扱いにしない
+            self._holding_pose = False
+            return pose_fresh
+        # 保持時間内なら前回の平滑化済みの体を使う
+        if (self._held_pose is not None
+                and now - self._held_pose_time <= POSE_HOLD_SECONDS):
+            packet.update(self._held_pose)
+            self._holding_pose = True
+            return False
+        # 保持が切れたら次の検出まで体なし
+        self._held_pose = None
+        self._holding_pose = False
+        return pose_fresh
 
 
 def landmark_box(landmarks):
@@ -889,7 +933,21 @@ def load_model(name):
         return file.read()
 
 
-def create_landmarkers(use_hands):
+def resolve_pose_model(requested):
+    """指定の Pose モデル名を返す。ファイルが無ければ lite へ落とす。"""
+    wanted = POSE_MODEL_LITE if requested == "lite" else POSE_MODEL_FULL
+    path = os.path.join(base_directory(), "models", wanted)
+    if os.path.isfile(path):
+        return wanted
+    # Full が無い古い配置では lite で動かす
+    fallback = os.path.join(base_directory(), "models", POSE_MODEL_LITE)
+    if wanted != POSE_MODEL_LITE and os.path.isfile(fallback):
+        log("WARN", f"{wanted} is missing; using {POSE_MODEL_LITE}")
+        return POSE_MODEL_LITE
+    return wanted
+
+
+def create_landmarkers(use_hands, pose_model):
     """顔・体・手の推定器を動画モードで作成する（手は無効なら None）。"""
     face = vision.FaceLandmarker.create_from_options(
         vision.FaceLandmarkerOptions(
@@ -904,9 +962,13 @@ def create_landmarkers(use_hands):
     pose = vision.PoseLandmarker.create_from_options(
         vision.PoseLandmarkerOptions(
             base_options=BaseOptions(
-                model_asset_buffer=load_model(POSE_MODEL)),
+                model_asset_buffer=load_model(pose_model)),
             running_mode=vision.RunningMode.VIDEO,
             num_poses=1,
+            # 足が画面外でも上半身を拾いやすくする（既定 0.5 より少し緩める）
+            min_pose_detection_confidence=0.3,
+            min_pose_presence_confidence=0.3,
+            min_tracking_confidence=0.3,
         )
     )
     # 手を使わない場合はモデルを読み込まない
@@ -1164,24 +1226,90 @@ def pose_fields(result):
     }
 
 
+def image_aspect(aspect):
+    """build_packet の縦横比（高さ/幅）を、幅/高さへ直す。"""
+    if aspect and aspect > 0.0:
+        return 1.0 / aspect
+    return 0.0
+
+
+def chest_from_shoulders(left_shoulder, right_shoulder):
+    """両肩の中点から、肩幅の一部だけ胴の下側へずらした胸の位置を返す。"""
+    shoulder_x = (left_shoulder.x + right_shoulder.x) * 0.5
+    shoulder_y = (left_shoulder.y + right_shoulder.y) * 0.5
+    # 肩の線に垂直で、画像の下（胸側）を向く方向
+    along_x = right_shoulder.x - left_shoulder.x
+    along_y = right_shoulder.y - left_shoulder.y
+    down_x = -along_y
+    down_y = along_x
+    if down_y < 0.0:
+        down_x = -down_x
+        down_y = -down_y
+    length = (down_x ** 2 + down_y ** 2) ** 0.5
+    if length < 1e-6:
+        return shoulder_x, shoulder_y
+    # 胸は肩の少し下。肩幅を尺度にする
+    scale = 0.35 * length
+    return (shoulder_x + down_x / length * scale,
+            shoulder_y + down_y / length * scale)
+
+
+class RootOrigin:
+    """部屋位置の原点。腰は見え始めと隠れ終わりで閾値を分け、原点が頻繁に切り替わらないようにする。"""
+
+    # 腰を原点にし始める可視度と、腰原点をやめる可視度
+    ENTER = 0.6
+    LEAVE = 0.4
+
+    def __init__(self):
+        # 直前まで腰を原点にしていたか
+        self.hips = False
+
+    def update(self, hip_visibility):
+        """両腰の低い方の可視度から、今フレームも腰を原点にするかを返す。"""
+        if self.hips:
+            # 一度腰にしたら、はっきり見えなくなるまで腰のまま
+            self.hips = hip_visibility >= self.LEAVE
+        else:
+            # 腰へ切り替えるのは、両腰が十分見えてから
+            self.hips = hip_visibility >= self.ENTER
+        return self.hips
+
+
+# 部屋位置の原点判定。フレームをまたいで腰原点を保つ
+_root_origin = RootOrigin()
+
+
 def root_values(image, world):
-    """腰の画像上の位置と、肩幅（画像上の割合と実寸）を返す。肩か腰が隠れていれば空。"""
+    """部屋位置の原点と肩幅を返す。腰が見えれば腰、無ければ肩と胸を原点にする。"""
     left_hip = image[POSE_LEFT_HIP]
     right_hip = image[POSE_RIGHT_HIP]
     left_shoulder = image[POSE_LEFT_SHOULDER]
     right_shoulder = image[POSE_RIGHT_SHOULDER]
-    if min(left_hip.visibility, right_hip.visibility,
-           left_shoulder.visibility, right_shoulder.visibility) < 0.5:
+    # 肩が無いと肩幅も奥行きも出せない
+    if min(left_shoulder.visibility, right_shoulder.visibility) < 0.5:
         return []
-    hip_x = (left_hip.x + right_hip.x) * 0.5
-    hip_y = (left_hip.y + right_hip.y) * 0.5
+    # 腰が見えていれば腰を原点にする。境目で原点が揺れないよう閾値を分ける
+    hips_visible = _root_origin.update(min(left_hip.visibility, right_hip.visibility))
+    if hips_visible:
+        origin_x = (left_hip.x + right_hip.x) * 0.5
+        origin_y = (left_hip.y + right_hip.y) * 0.5
+    else:
+        # 腰が無いときは肩の中点と胸の中間を上半身の基準にする
+        shoulder_x = (left_shoulder.x + right_shoulder.x) * 0.5
+        shoulder_y = (left_shoulder.y + right_shoulder.y) * 0.5
+        chest_x, chest_y = chest_from_shoulders(left_shoulder, right_shoulder)
+        origin_x = (shoulder_x + chest_x) * 0.5
+        origin_y = (shoulder_y + chest_y) * 0.5
     image_width = abs(right_shoulder.x - left_shoulder.x)
     left_world = world[POSE_LEFT_SHOULDER]
     right_world = world[POSE_RIGHT_SHOULDER]
     world_width = ((right_world.x - left_world.x) ** 2
                    + (right_world.y - left_world.y) ** 2
                    + (right_world.z - left_world.z) ** 2) ** 0.5
-    return rounded((hip_x, hip_y, image_width, world_width))
+    # 末尾は原点の種類。1 なら腰、0 なら肩と胸
+    return rounded((origin_x, origin_y, image_width, world_width,
+                    1.0 if hips_visible else 0.0))
 
 
 def distance(a, b):
@@ -1382,6 +1510,7 @@ def build_packet(results, filters, aspect, stats, now, fresh=(True, True), tips=
     packet = {"v": PROTOCOL_VERSION}
     packet.update(face_fields(face_result))
     packet.update(pose_fields(pose_result))
+    packet["imageAspect"] = image_aspect(aspect)
     packet.update(assign_hands(hand_result, pose_result, tips))
     # 手が顔にかぶっている間は頭の向きを止める（平滑化の前に置き換える）
     guard.apply(packet, face_result, hand_result, now)
@@ -1431,10 +1560,11 @@ def run(arguments):
     # 推定器を作る（モデルの読み込み時間を記録する）
     use_hands = not arguments.no_hands
     loading = time.perf_counter()
-    face, pose, hands = create_landmarkers(use_hands)
+    pose_model = resolve_pose_model(arguments.pose_model)
+    face, pose, hands = create_landmarkers(use_hands, pose_model)
     log("INFO",
         f"models loaded in {time.perf_counter() - loading:.1f} s "
-        f"(hands {'on' if use_hands else 'off'})")
+        f"(hands {'on' if use_hands else 'off'}, pose {pose_model})")
     sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     target = (arguments.ip, arguments.port)
     log("INFO", f"Tracking camera {arguments.capture} -> "

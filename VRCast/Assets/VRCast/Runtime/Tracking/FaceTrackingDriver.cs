@@ -900,7 +900,7 @@ namespace VRCast.Tracking
             _head.localRotation = _headRest;
 
             // 体全体の移動（腰を動かす。全身モードでは足を固定したまま膝で吸収し、それ以外は足も一緒に動く）。
-            // MediaPipe の全身トラッキング中は腰の移動と足の固定だけ止め、上半身（肩のひねり・傾き）は続ける
+            // MediaPipe の全身トラッキング中は腰も胴も Pose 側が担当し、顔は頭だけ動かす
             bool trackedLegs = LegTrackingDriver.BlocksOtherMotion(_settings);
             BodyMotion motion = _settings.trackingBodyMotion;
             bool plantFeet = !trackedLegs && _settings.trackingPlantFeet && _hips != null;
@@ -908,8 +908,10 @@ namespace VRCast.Tracking
 
             // 上半身の傾き（移動のみのモードでは頭の位置では傾けない）と肩の線による向きを、
             // 全身モードでは腰にも分け（下半身がついていく）、残りを背骨・胸で分担。
-            // 全身トラッキング中は頭の位置では傾けず、肩の線だけを背骨・胸へ入れる（腰には分けない）
-            Quaternion lean = CalculateLean(_currentOffset, !trackedLegs && motion != BodyMotion.Move);
+            // 全身トラッキング中は胴を回さない
+            Quaternion lean = trackedLegs
+                ? Quaternion.identity
+                : CalculateLean(_currentOffset, motion != BodyMotion.Move);
             float hipsShare = plantFeet ? HipsLeanShare : 0f;
             RotateHips(Quaternion.Slerp(Quaternion.identity, lean, hipsShare), plantFeet);
             float torsoShare = (_spine != null && _chest != null ? 0.5f : 1f) * (1f - hipsShare);
@@ -1029,7 +1031,8 @@ namespace VRCast.Tracking
         {
             // 設定 ON・腕を受信できる入力元で腕・手 ON・頭が使えるときだけ、両肩が映っていれば向きを求める
             bool enabled = usable && _settings.trackingTorso && _settings.trackingHands
-                && TrackingSourceInfo.HasArms(_settings.trackingSource);
+                && TrackingSourceInfo.HasArms(_settings.trackingSource)
+                && !LegTrackingDriver.BlocksOtherMotion(_settings);
             bool bodyMirror = _settings.BodyMirror;
             Vector2 angles = Vector2.zero;
             bool has = enabled && _body != null && _body.TryGetBody(out BodyTrackingFrame body)

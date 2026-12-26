@@ -228,6 +228,9 @@ namespace VRCast.Tests
             // 手首が隠れていても肩は使えること
             Assert.That(body.Left.HasShoulder, Is.True);
             Assert.That(body.Right.HasShoulder, Is.True);
+            Assert.That(body.HasPose, Is.True);
+            Assert.That(body.Left.HasElbow, Is.True);
+            Assert.That(body.Left.HasWrist, Is.True);
         }
 
         [Test]
@@ -254,12 +257,29 @@ namespace VRCast.Tests
             MediaPipePacket.Message message = CreateMessage();
             message.pose = true;
             message.root = new[] { 0.4f, 0.6f, 0.2f, 0.35f };
+            message.imageAspect = 16f / 9f;
 
             Assert.That(Parse(message, out _, out _, out BodyTrackingFrame body), Is.True);
             Assert.That(body.HasRoot, Is.True);
             Assert.That(body.RootImageX, Is.EqualTo(0.4f).Within(0.0001f));
+            Assert.That(body.RootImageY, Is.EqualTo(0.6f).Within(0.0001f));
             Assert.That(body.RootImageWidth, Is.EqualTo(0.2f).Within(0.0001f));
             Assert.That(body.RootWorldWidth, Is.EqualTo(0.35f).Within(0.0001f));
+            Assert.That(body.RootFromHips, Is.True);
+            Assert.That(body.ImageAspect, Is.EqualTo(16f / 9f).Within(0.0001f));
+        }
+
+        [Test]
+        public void TryParse_RootWithOrigin_ReadsShoulderOrigin()
+        {
+            // 末尾 0 は肩と胸が原点
+            MediaPipePacket.Message message = CreateMessage();
+            message.pose = true;
+            message.root = new[] { 0.4f, 0.6f, 0.2f, 0.35f, 0f };
+
+            Assert.That(Parse(message, out _, out _, out BodyTrackingFrame body), Is.True);
+            Assert.That(body.HasRoot, Is.True);
+            Assert.That(body.RootFromHips, Is.False);
         }
 
         [Test]

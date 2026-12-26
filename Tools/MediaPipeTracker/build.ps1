@@ -70,6 +70,7 @@ $downloads = [ordered]@{
     "face_landmarker.task"      = "$base/face_landmarker/face_landmarker/float16/latest/face_landmarker.task"
     "hand_landmarker.task"      = "$base/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task"
     "pose_landmarker_lite.task" = "$base/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task"
+    "pose_landmarker_full.task" = "$base/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task"
 }
 foreach ($name in $downloads.Keys) {
     Write-Host "Downloading $name"

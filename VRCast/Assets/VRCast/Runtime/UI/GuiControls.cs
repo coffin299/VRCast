@@ -159,6 +159,43 @@ namespace VRCast.UI
             DrawCardNote(text, theme => theme != null ? theme.Hint : GUI.skin.label, continuePrevious: false);
         }
 
+        // 色タグ付きの補足。テーマが替わったら作り直す
+        private static GUIStyle _richHint;
+        private static UiTheme _richHintTheme;
+        // テーマが無いときの色タグ付き補足
+        private static GUIStyle _richHintFallback;
+
+        /// <summary>
+        /// 補足と同じ見た目で、文字の途中に色を付けられる。認識表示など一部だけ色を変えるときに使う。
+        /// </summary>
+        public static void HintRich(string text)
+        {
+            DrawCardNote(text, RichHintStyle, continuePrevious: false);
+        }
+
+        private static GUIStyle RichHintStyle(UiTheme theme)
+        {
+            if (theme == null)
+            {
+                if (_richHintFallback == null)
+                {
+                    // テーマが無いときも色タグだけは効かせる
+                    _richHintFallback = new GUIStyle(GUI.skin.label) { richText = true };
+                }
+
+                return _richHintFallback;
+            }
+
+            if (_richHint == null || _richHintTheme != theme)
+            {
+                // Hint の大きさ・色を保ったまま、色タグを解釈する
+                _richHint = new GUIStyle(theme.Hint) { richText = true };
+                _richHintTheme = theme;
+            }
+
+            return _richHint;
+        }
+
         /// <summary>
         /// 状態の 1 行（ok なら緑、そうでなければ控えめな文字。大きさは同じで、切り替わっても UI がずれない）。
         /// </summary>
@@ -245,6 +282,44 @@ namespace VRCast.UI
             _pendingHint = true;
             _pendingKey = key;
             _pendingRect = GUILayoutUtility.GetLastRect();
+        }
+
+        /// <summary>
+        /// 直前の説明と、その後ろの部品をひとまとまりにし、まとまりの下へ区切り線を引く。
+        /// </summary>
+        public static void EndHintGroup()
+        {
+            // 説明の直下の線は消し、後ろのボタンと同じまとまりにする
+            if (_pendingHint && Event.current.type == EventType.Repaint)
+            {
+                NextDividers[_pendingKey] = false;
+            }
+
+            // このまとまりの後ろは、次の部品が線の有無を決める
+            Rect group = _pendingRect;
+            _pendingHint = false;
+
+            if (!_inCard)
+            {
+                return;
+            }
+
+            // ボタンの下に、説明文と同じ幅の線を引く余白を取る
+            Rect last = Event.current.type == EventType.Repaint ? GUILayoutUtility.GetLastRect() : default;
+            GUILayout.Space(DividerSpacing);
+            if (Event.current.type != EventType.Repaint)
+            {
+                return;
+            }
+
+            UiTheme theme = UiTheme.Current;
+            Color previous = GUI.color;
+            GUI.color = theme != null ? theme.Divider : Color.gray;
+            float y = last.yMax + DividerSpacing * 0.5f;
+            float x = group.width > 0f ? group.x : last.x;
+            float width = group.width > 0f ? group.width : last.width;
+            GUI.DrawTexture(new Rect(x, Mathf.Round(y), width, DividerThickness), Texture2D.whiteTexture);
+            GUI.color = previous;
         }
 
         /// <summary>

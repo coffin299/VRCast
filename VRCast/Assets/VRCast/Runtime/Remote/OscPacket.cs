@@ -54,6 +54,26 @@ namespace VRCast.Remote
         private const int BundleHeaderLength = 16;
 
         /// <summary>
+        /// float 3 つ（位置またはオイラー角）の OSC メッセージを組み立てる。
+        /// </summary>
+        public static byte[] WriteFloat3(string address, float x, float y, float z)
+        {
+            // アドレスと型タグを 4 バイト境界まで 0 で埋める
+            byte[] addressBytes = PadString(address ?? string.Empty);
+            byte[] tagBytes = PadString(",fff");
+            var packet = new byte[addressBytes.Length + tagBytes.Length + 12];
+            Buffer.BlockCopy(addressBytes, 0, packet, 0, addressBytes.Length);
+            Buffer.BlockCopy(tagBytes, 0, packet, addressBytes.Length, tagBytes.Length);
+
+            // float はビッグエンディアンで続ける
+            int offset = addressBytes.Length + tagBytes.Length;
+            WriteFloat(packet, offset, x);
+            WriteFloat(packet, offset + 4, y);
+            WriteFloat(packet, offset + 8, z);
+            return packet;
+        }
+
+        /// <summary>
         /// パケットを読み、含まれるメッセージを output に追加する。
         /// </summary>
         public static void Parse(byte[] data, int offset, int length, List<OscMessage> output)
@@ -327,6 +347,31 @@ namespace VRCast.Remote
         {
             // ビッグエンディアンの 32bit 整数
             return (data[position] << 24) | (data[position + 1] << 16) | (data[position + 2] << 8) | data[position + 3];
+        }
+
+        private static byte[] PadString(string text)
+        {
+            // 終端の 0 を含め、長さを 4 の倍数にする
+            byte[] raw = Encoding.UTF8.GetBytes(text);
+            int padded = (raw.Length + 4) & ~3;
+            var bytes = new byte[padded];
+            Buffer.BlockCopy(raw, 0, bytes, 0, raw.Length);
+            return bytes;
+        }
+
+        private static void WriteFloat(byte[] data, int offset, float value)
+        {
+            // IEEE754 のビットをビッグエンディアンで書く
+            byte[] bits = BitConverter.GetBytes(value);
+            if (BitConverter.IsLittleEndian)
+            {
+                Array.Reverse(bits);
+            }
+
+            data[offset] = bits[0];
+            data[offset + 1] = bits[1];
+            data[offset + 2] = bits[2];
+            data[offset + 3] = bits[3];
         }
     }
 }

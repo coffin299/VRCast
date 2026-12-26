@@ -4,6 +4,14 @@ VRCast 更新履歴 / Changelog
 新しいものが上です。各バージョンは日本語、英語の順に書いています。
 Newest first. Each version is written in Japanese, then English.
 
+■ 4.7.5 (2026-12-26)
+
+[日本語]
+- 全身トラッキング(ベータ)を改善
+
+[English]
+- Improved full body tracking (beta)
+
 ■ 4.6.6 (2026-12-18)
 
 [日本語]
