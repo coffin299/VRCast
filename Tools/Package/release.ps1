@@ -7,8 +7,8 @@
       4. Copy the DLL into the existing Windows build
       5. Build the updater (Tools/Updater/build.ps1)
       6. Copy the updater into the existing Windows build
-      7. Pack the exporter into dist/<version>/VRCast-Converter-<version>.unitypackage
-      8. Package under dist/<version>/: VRCast-<version>-win64.zip (GitHub), version.json (auto-update),
+      7. Pack the exporter into dist/<app version>/VRCast-Converter-<converter version>.unitypackage
+      8. Package under dist/<app version>/: VRCast-<version>-win64.zip (GitHub), version.json (auto-update),
          VRCast-setup.exe (Jinxxy; downloads from GitHub), and
          VRCast-booth.zip (BOOTH; README + bat + setup EXE)
     Build the app in Unity first (VRCast > Build > Windows x64).
@@ -130,8 +130,10 @@ Copy-Item $updaterSource $updaterTarget -Force
 Write-Host "Copied to $updaterTarget"
 
 # 7. Standalone exporter package (also put into the zip by step 8)
+# 出力フォルダはアプリ版。書き出しツールの版が違っても dist\<アプリ版> にまとめる
 Write-Step "7/8 Packing the exporter unitypackage"
-& (Join-Path $PSScriptRoot "unitypackage.ps1") -Version $converterVersion
+$converterPackage = Join-Path $repository "dist\$appVersion\VRCast-Converter-$converterVersion.unitypackage"
+& (Join-Path $PSScriptRoot "unitypackage.ps1") -Version $converterVersion -OutputPath $converterPackage
 
 # 8. Distribution zip
 Write-Step "8/8 Packaging the distribution zip"

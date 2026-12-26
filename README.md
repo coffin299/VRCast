@@ -42,7 +42,7 @@ OBS (Window Capture / Game Capture / Spout2) / 仮想カメラ (Discord / Zoom �
 
 ## 現在の状態
 
-**バージョン 4.7.5（製品版）**。変更点は [CHANGELOG.txt](CHANGELOG.txt)（日本語 / 英語、配布 zip にも同梱）。
+**バージョン 4.7.6（製品版）**。変更点は [CHANGELOG.txt](CHANGELOG.txt)（日本語 / 英語、配布 zip にも同梱）。
 
 **Milestone 1（Basic Avatar Runtime）**・**Milestone 2（Transparent Rendering）**・**Milestone 3（Expressions）**・**Milestone 4（Runtime Physics）**・**Milestone 5（Tracking）** 完了。
 VRChat アバターを書き出して `VRCast.exe` で表示し、待機ポーズ・表情切り替えをしつつ背景透過で OBS に取り込める。
@@ -938,7 +938,7 @@ powershell -ExecutionPolicy Bypass -File .\Tools\Package\package.ps1 -Version 1.
   画面は VRCast 本体と同じ 5 言語。管理者権限は求めない。
 - BOOTH 用 zip: `dist\<バージョン>\VRCast-booth.zip`（版なしの固定名。`README.txt`・`Download-VRCast.bat`・`VRCast-setup.exe`）。本体 zip は入れない。
   バッチは GitHub から最新の `VRCast-*-win64.zip` を同じフォルダへ保存するだけ（展開は利用者が行う）。
-- 書き出しツールの unitypackage だけを作る場合は `Tools\Package\unitypackage.bat`（Unity 不要、出力 `dist\<バージョン>\VRCast-Converter-<バージョン>.unitypackage`）。
+- 書き出しツールの unitypackage だけを作る場合は `Tools\Package\unitypackage.bat`（Unity 不要）。`release.bat` のときは、書き出しツールの版がアプリと違っても `dist\<アプリ版>\VRCast-Converter-<書き出しツールの版>.unitypackage` に置く。
   `Packages/com.vrcast.converter` を `Assets/VRCast/Converter/` に入るよう詰める。GUID はリポジトリの `.meta` を使うため版をまたいで同じ
   （上書きインポートで更新できる）。ファイルを追加したら Unity で一度開いて `.meta` を作り、一緒にコミットする（無いと中止する）。
 ### バージョンと更新履歴
